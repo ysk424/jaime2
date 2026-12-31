@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets & local environment
+.env
+.env.*
+*.local.*
+*api_key*
+*secret*
+credentials*.json
+
+# Proprietary / external binaries
+lib/SimConnect.dll
+*.dll
+
+# Local flight experiment data, captured images, and learned aircraft memories
+logs/
+runs/
+captures/
+data/local/
+memory/local/
+*.jsonl
+*.csv
+*.png
+*.jpg
+*.jpeg
+*.webp
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
