@@ -144,11 +144,13 @@ def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, A
             "criteria": INTERVAL_CRITERIA,
         },
     }
-    if stage >= 3 or include_terrain:
+    # Only ask about visible terrain when a forward image is actually attached.
+    if include_terrain:
         questions["terrain_ahead"] = {
             "type": "noul",
             "instructions": "In the visible forward view, is terrain or a ridge close enough to require avoidance soon?",
         }
+    _ = stage
     return questions
 
 
@@ -158,8 +160,9 @@ def build_decisions_payload(
     prompt_text: str,
     questions: dict[str, Any],
     vision: CapturedVision | None = None,
+    image_resolution: str = "low",
 ) -> dict[str, Any]:
-    """Construct the exact JSON payload for POST /v1beta/decisions."""
+    """Construct the exact JSON payload for POST /v1beta/decisions (Interactions-style flat image block)."""
     if vision is None:
         input_field: Any = prompt_text
     else:
@@ -167,10 +170,9 @@ def build_decisions_payload(
             {"type": "text", "text": prompt_text},
             {
                 "type": "image",
-                "inline_data": {
-                    "mime_type": "image/jpeg",
-                    "data": vision.to_base64(),
-                },
+                "mime_type": "image/jpeg",
+                "data": vision.to_base64(),
+                "resolution": image_resolution,
             },
         ]
     return {

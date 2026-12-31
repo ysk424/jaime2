@@ -28,13 +28,18 @@ def test_payload_lean_text_vs_multimodal_image() -> None:
     p_text = build_decisions_payload(model="gemini-decision-2", prompt_text=prompt, questions=q1)
     assert isinstance(p_text["input"], str)
 
-    q3 = build_questions(3)
+    q3_no_img = build_questions(3, include_terrain=False)
+    assert "terrain_ahead" not in q3_no_img
+    q3 = build_questions(3, include_terrain=True)
     assert "terrain_ahead" in q3
     vis = CapturedVision(jpeg_bytes=b"\xff\xd8\xff", width=320, height=180, framing="crop", monitor_index=1)
     p_img = build_decisions_payload(model="gemini-decision-2", prompt_text=prompt, questions=q3, vision=vis)
     assert isinstance(p_img["input"], list)
     assert p_img["input"][1]["type"] == "image"
-    assert p_img["input"][1]["inline_data"]["mime_type"] == "image/jpeg"
+    assert p_img["input"][1]["mime_type"] == "image/jpeg"
+    assert "data" in p_img["input"][1]
+    assert "inline_data" not in p_img["input"][1]
+    assert p_img["input"][1]["resolution"] == "low"
 
 
 def test_parse_decision_response_weighted_and_urgent_interval() -> None:
