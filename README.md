@@ -77,14 +77,40 @@ py -3.13 -m venv .venv
 
 > **合格基準は人間の試験官と同じです。** 自動テストは配線・安全・省エネ・記録の健全性だけを検証します。飛行の上手さは機長が実際に乗って判断します。
 
-## ドキュメント
+## 実機フライト検証結果（v0.1 スチューデントパイロット / KLXV 高地盆地）
 
-- [docs/DESIGN.md](docs/DESIGN.md) — 全体アーキテクチャ、可変周波数、経験メモリ、操縦権限モデル、最小計器・視覚入力、Stage 1〜3 実験計画、ログ仕様、ロードマップ
-- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — 同梱する MIT ライセンス部品（`vendor/simconnect-py313`）の表記
+Microsoft Flight Simulator 2024 の **KLXV（Leadville・標高約 10,000 ft 超の高地盆地）** で、`C172SP G1000 Passengers` を **固定 PID なし・G3000 非依存・3 軸のみ** で飛ばした実測結果です（**Gemini Decisions API `gemini-decision-2` を実機操縦ループへ統合した初期検証**）。
+
+| ステージ | 条件 | 時間 / 判断回数 | 平均周波数（間隔） | RTT 中央値 | 入力トークン / 推定コスト | 結果 |
+|---|---|---:|---:|---:|---:|---|
+| **Stage 1** | 直進（計器のみ） | 144.6 s / 66 回 | **0.46 Hz** (`2.16 s`) | 302 ms | — ※1 | バンク 31.6°・降下 -1,081 fpm から水平復帰、約 2 分間 ALT `10,174〜10,320 ft`・エラー/衝突 0 |
+| **Stage 2** | 矢印キー旋回・気流の悪い谷間 | 189.7 s / 113 回 | **0.60 Hz** (`1.75 s`) | 200 ms | 120,891 tok / **$0.01209** | `←/→/↑/↓/Space` に従い旋回・上昇、平穏 `1.9 s` ↔ 旋回 `1.4 s`、割り込み 2 回・エラー/衝突 0 |
+| **Stage 3（初回）** | 山回避（`crop` × `low`・講評前） | 126.2 s / 88 回 | **0.70 Hz** (`1.37 s`) | 364 ms（画像） | 118,368 tok / **$0.01184** | `terrain_ahead` が AGL に連動（`1,036 ft → 0.09`、`6 ft → 0.95`）。`straight` を守り引き起こしのみで挑み、尾根直前でリスポーン |
+| **Stage 3（再挑戦）** | 山回避（講評後：`climb_early` / 左右回避） | **284.2 s** / 153 回 | **0.54 Hz** (`1.82 s`) | 356 ms | 230,408 tok / **$0.02304** | **衝突 0・エラー 0 で完走**。`10,594 → 11,317 ft`（+723 ft）を獲得。経験メモリ **800 サンプル** 到達 |
+
+※1 Stage 1 初回のみ `usageMetadata` キー差異の修正前だったためログ上 0 表示（Stage 2 以降で実測計測済み）。すべてのフライトで **出力トークンは 0**。
 
 ## 現在のステータス
 
-**v0.1 スチューデントパイロット 初期実装完了（Stage 1〜3 検証・実機チューニング待ち）**
+**v0.1 スチューデントパイロット：KLXV Stage 1〜3 実機達成**  
+次は別機体（P-51 Mustang / Cessna Citation）での経験転移、さらなる省エネ化、およびソロフライト（戦略・省察層 / 言語統合）へ進みます。
+
+## ドキュメント
+
+- [docs/DESIGN.md](docs/DESIGN.md) — 全体アーキテクチャ、可変周波数、経験メモリ、操縦権限モデル、最小計器・視覚入力、Stage 1〜3 実験計画・実測記録、ロードマップ
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — 同梱する MIT ライセンス部品（`vendor/simconnect-py313`）の表記
+
+---
+
+## English Summary
+
+**JAIME2** is a standalone MIT-licensed humanoid pilot-flying (PF) experiment for **Microsoft Flight Simulator 2024**, powered by the **Gemini Decisions API (`gemini-decision-2`)** with **zero output tokens**, **no fixed-gain PID loops**, and **no G1000/G3000/AP/radar dependencies**.
+
+- **Strictly 3 axes**: Throttle, Roll (Aileron), and Pitch (Elevator) only.
+- **Captain's authority**: Delegated/returned instantaneously via a physical MOZA MTQ toggle (`Btn 25 = JAIME2`, `Btn 26 = Captain`), with zero terrain-rescue overrides.
+- **Adaptive human-like cadence**: Decision 2 selects its own `next_check_in` (`0.3 s`–`4.0 s`), typically cruising at **~0.5–0.6 Hz** and speeding up when terrain or turbulence demands attention.
+- **Empirical aircraft memory**: Learns delayed input-to-response tendencies per airframe from flight logs.
+- **KLXV high-altitude basin results (C172SP, 10,000–11,317 ft)**: Completed Stage 1 (level flight recovery), Stage 2 (turbulent valley arrow-key turns, **~$0.012** for 3 min), and Stage 3 (multimodal windshield-crop terrain avoidance, **284 s / 0 collisions / ~$0.023**).
 
 ## ライセンス
 

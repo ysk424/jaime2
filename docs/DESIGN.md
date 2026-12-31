@@ -234,3 +234,39 @@ Skyhawk / Mustang / Citation を **同じコード・同じ頭脳** で飛ばす
 1. 実際の `gemini-decision-2` 応答（`raw_usage` 含む）を見ながら、`choice` 刻み幅・`next_check_in` 候補・プロンプト圧縮度合いを調整する。
 2. モニター構成に合わせた風防正面トリミング領域（既定 `crop_box=(0.18, 0.12, 0.82, 0.62)`）の実機確認。
 3. （Stage 1 KLXV で確認済み）`PLANE PITCH DEGREES`（負=上げ）/`PLANE BANK DEGREES`（正=左バンク）/`ROTATION VELOCITY BODY X,Z` および `AXIS_AILERONS_SET`（負=右ロール）/`AXIS_ELEVATOR_SET`（負=機首上げ）の符号を直感表現（上げ＝＋、右＝＋）へ統一。他の機体（Mustang / Citation）でも同様に実測確認する。
+
+---
+
+## 12. v0.1 実機検証記録（KLXV 高地盆地 / C172SP）
+
+実施環境: MSFS 2024 / KLXV（Leadville・標高約 10,000 ft 超）/ `C172SP G1000 Passengers` / `gemini-decision-2`（出力トークン 0）
+
+### 12.1 API スキーマ・トークン内訳の実測確認
+- `/v1beta/decisions` の画像ブロックは `inline_data` ラッパーではなく、**フラット形式**（`type`, `mime_type`, `data`, `resolution: "low"`）を使用する。
+- 疎通確認（青空ダミー JPEG・`resolution: "low"`）：text **839 tok** ＋ image **266 tok** ＝ **1,105 tok**（`terrain_ahead=0.044`、`total_output_tokens=0`）。
+- 使用量フィールドは `usageMetadata.total_input_tokens` / `input_tokens_by_modality` として返る。
+
+### 12.2 ステージ別結果と教官講評の反映
+
+1. **Stage 1（直進 / 144.6 s / 66 回 / 平均 0.46 Hz / RTT 中央値 302 ms）**
+   - `B=+31.6°`（旧符号）・`VS=-1,081 fpm` から引き継いだ直後に `next=1.01 s` へギアを上げて約 13 秒で水平復帰。
+   - 以降約 2 分間、ALT `10,174〜10,320 ft`・IAS `87〜90 kt`・HDG `141°→147°` で安定飛行（エラー/衝突 0）。
+   - この解析から MSFS の角度・エルロン符号の二重反転を発見し修正。
+2. **Stage 2（矢印キー旋回・気流の悪い谷間 / 189.7 s / 113 回 / 平均 0.60 Hz / RTT 中央値 200 ms / $0.01209）**
+   - 入力平均 `1,070 tok` / 回（出力 0）。
+   - `straight`: 平均 `1.89 s`・`VS -17 fpm` / `climb`: 平均 `1.90 s`・`VS +231 fpm` / `right`: 平均 `1.47 s` / `left`: 平均 `1.39 s`。
+   - 気流の乱れと急旋回で平衡感覚割り込み（`bank_jump`）が 2 回発火し、自動で `1.05 s` へ加速。
+3. **Stage 3 初回（前方画像 `crop` × `low`・講評前 / 126.2 s / 88 回 / 平均 0.70 Hz / 画像 72 回 / $0.01184）**
+   - `terrain_ahead` 確率が対地高度に高精度連動：`AGL 1,036 ft → 0.09`（`2.75 s`）、`277 ft → 0.47`、`101 ft → 0.73`（`0.35 s`）、`59 ft → 0.92`、`6 ft → 0.95`。
+   - ただし `M=straight` を律儀に守り横に避けず引き起こしのみで挑んだため、高地薄気流で上昇が追いつかず衝突（リスポーン）。
+   - **教官（機長）講評**：「山が見えた時点で早めに上昇を始め、間に合わなければ左右の開けた側へ避けること。」
+4. **Stage 3 再挑戦（`terrain_action` 追加・講評後 / 284.2 s / 153 回 / 平均 0.54 Hz / 画像 122 回 / $0.02304）**
+   - **衝突 0・api_error 0・割り込み 0 で完走。** 高度 `10,594 ft → 11,317 ft`（+723 ft）を獲得。
+   - `terrain_action` 内訳：`climb_early` **69 回** / `none` **48 回** / `bank_left` **5 回**。
+   - 経験メモリ（`memory/local/c172sp_g1000_passengers.json`）が上限 **800 サンプル** に到達。
+   - 観察：100% パワー・低速上昇中はプロペラ左トルクが強く表れたが、右旋回指示（`R=+0.14`）で `HDG 332°→349°` へ適切に応答。
+
+### 12.3 次の研究テーマ
+- **別機体転移**：コード・定数を変更せず **P-51 Mustang** / **Cessna Citation** で経験メモリの有効性を検証する。
+- **さらなる省エネ化**：`criteria` 文面を圧縮して、テキスト部 `~840〜1,070 tok` をさらに削れるか検証する。
+- **ソロフライト化（v0.2）**：戦略・省察層（Gemini Flash）による言語体感カード生成、および `jaime` との疎結合ミッション連携。
