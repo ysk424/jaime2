@@ -98,6 +98,7 @@ Microsoft Flight Simulator 2024 の **KLXV（Leadville・標高約 10,000 ft 超
 ## ドキュメント
 
 - [docs/DESIGN.md](docs/DESIGN.md) — 全体アーキテクチャ、可変周波数、経験メモリ、操縦権限モデル、最小計器・視覚入力、Stage 1〜3 実験計画・実測記録、ロードマップ
+- [docs/MISSION_OMAK_OMAL.md](docs/MISSION_OMAK_OMAL.md) — 決め打ちソロフライト計画 **OMAK RWY 15 → OMAL RWY 01（13 NM / 5 ステージ）** と Stage A（離陸）の起動手順
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — 同梱する MIT ライセンス部品（`vendor/simconnect-py313`）の表記
 
 ---

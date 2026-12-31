@@ -89,6 +89,18 @@ TERRAIN_ACTION_CRITERIA: dict[str, str] = {
     "bank_left": "Climb alone won't clear terrain ahead; left side looks more open, turn left.",
     "bank_right": "Climb alone won't clear terrain ahead; right side looks more open, turn right.",
 }
+TAKEOFF_PHASE_CRITERIA: dict[str, str] = {
+    "ground_roll": "Still on runway accelerating below rotation speed (~55 kt); add full power smoothly and stay straight on centerline.",
+    "rotate": "Reached rotation speed (~55-60 kt) or lifting off; gently pull nose up (~6-8 deg pitch) to lift off smoothly.",
+    "initial_climb": "Airborne below target +1000 ft AGL; keep full power, wings level on runway heading, steady climb speed.",
+    "climb_complete": "Safely climbed past +1000 ft AGL; stabilize speed and attitude for normal flight.",
+}
+TAKEOFF_INTERVAL_CRITERIA: dict[str, str] = {
+    "0.3s": "Ground roll, rotation, liftoff, low AGL (<300 ft), or any deviation needing tight attention.",
+    "1.0s": "Steady initial climb (300-1000 ft AGL) with wings near level.",
+    "2.5s": "Safely above +1000 ft AGL with calm stable climb/cruise.",
+    "4.0s": "Well above +1000 ft AGL, very calm straight flight.",
+}
 
 
 @dataclass(frozen=True)
@@ -106,6 +118,7 @@ class DecisionResult:
     is_mock: bool = False
     raw_usage: dict[str, Any] | None = None
     terrain_action: str | None = None
+    takeoff_phase: str | None = None
 
 
 def build_prompt_text(
@@ -116,19 +129,28 @@ def build_prompt_text(
     history_table: str,
     experience_hint: str,
     has_image: bool,
+    takeoff_context: str | None = None,
 ) -> str:
     """Build a minimal, token-lean context block for Gemini Decision 2."""
     stage_label = STAGE_LABELS.get(stage, f"S{stage}")
     vision_note = "IMG=fwd_view" if has_image else "IMG=none"
-    terrain_rule = (
-        " If terrain is ahead, start climbing early; if climb won't clear it in time, bank toward open sky (L/R)."
-        if has_image
-        else ""
-    )
+    if stage == 4:
+        rule_line = (
+            " 3-axis takeoff (NO rudder/brakes/flaps): advance smoothly to full power, hold runway heading "
+            "via centerline/hdg_err, rotate smoothly ~55-60kt (pull nose up ~6-8deg), climb straight to +1000ft AGL."
+        )
+    elif has_image:
+        rule_line = (
+            " 3-axis only (T/R/P), smooth human flying, no autopilot. "
+            "If terrain is ahead, start climbing early; if climb won't clear it in time, bank toward open sky (L/R)."
+        )
+    else:
+        rule_line = " 3-axis only (T/R/P), smooth human flying, no autopilot."
+    extra = f"\n{takeoff_context}" if takeoff_context else ""
     return (
         f"JAIME2 StudentPilot | {stage_label} | M={mission} | {vision_note}\n"
-        f"3-axis only (T/R/P), smooth human flying, no autopilot.{terrain_rule}\n"
-        f"NOW {snapshot.format_compact()}\n"
+        f"{rule_line.strip()}\n"
+        f"NOW {snapshot.format_compact()}{extra}\n"
         f"{experience_hint}\n"
         f"HIST:\n{history_table}"
     )
@@ -136,6 +158,35 @@ def build_prompt_text(
 
 def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, Any]:
     """Minimal question set per stage to stay energy-efficient."""
+    if stage == 4:
+        return {
+            "roll_cmd": {
+                "type": "choice",
+                "instructions": "Choose aileron position to keep runway centerline / wings level on takeoff heading (hdg_err=current-runway; positive means drifting right, bank left slightly).",
+                "criteria": ROLL_CRITERIA,
+            },
+            "pitch_cmd": {
+                "type": "choice",
+                "instructions": "Choose elevator position for takeoff: center while accelerating below ~55kt, smooth pull to rotate ~55-60kt, hold ~6-8deg climb after liftoff.",
+                "criteria": PITCH_CRITERIA,
+            },
+            "throttle_delta": {
+                "type": "choice",
+                "instructions": "Choose throttle adjustment for takeoff: smoothly add to full power (100%) for ground roll and initial climb.",
+                "criteria": THROTTLE_CRITERIA,
+            },
+            "next_check_in": {
+                "type": "choice",
+                "instructions": "How soon to re-check? Check fast (0.3s) on ground roll, rotation, and low AGL; relax once safely climbed.",
+                "criteria": TAKEOFF_INTERVAL_CRITERIA,
+            },
+            "takeoff_phase": {
+                "type": "choice",
+                "instructions": "Identify the current takeoff phase.",
+                "criteria": TAKEOFF_PHASE_CRITERIA,
+            },
+        }
+
     questions: dict[str, Any] = {
         "roll_cmd": {
             "type": "choice",
@@ -295,6 +346,16 @@ def parse_decision_response(
             if ap:
                 terrain_action = max(ap, key=ap.__getitem__)
 
+    takeoff_phase: str | None = None
+    phase_ans = answers.get("takeoff_phase")
+    if isinstance(phase_ans, dict):
+        if phase_ans.get("choice") is not None:
+            takeoff_phase = str(phase_ans["choice"])
+        else:
+            pp = _extract_choice_probs(phase_ans)
+            if pp:
+                takeoff_phase = max(pp, key=pp.__getitem__)
+
     in_tok, out_tok, raw_usage = _extract_usage_tokens(response_json)
     est_usd = (in_tok / 1_000_000.0) * DECISION_INPUT_USD_PER_1M
 
@@ -316,6 +377,7 @@ def parse_decision_response(
         is_mock=is_mock,
         raw_usage=raw_usage,
         terrain_action=terrain_action,
+        takeoff_phase=takeoff_phase,
     )
 
 
@@ -346,6 +408,7 @@ class GeminiDecisionClient:
         history_table: str,
         experience_hint: str,
         vision: CapturedVision | None = None,
+        takeoff_context: str | None = None,
     ) -> DecisionResult:
         prompt_text = build_prompt_text(
             stage=stage,
@@ -354,8 +417,9 @@ class GeminiDecisionClient:
             history_table=history_table,
             experience_hint=experience_hint,
             has_image=vision is not None,
+            takeoff_context=takeoff_context,
         )
-        questions = build_questions(stage, include_terrain=vision is not None)
+        questions = build_questions(stage, include_terrain=(stage != 4 and vision is not None))
         payload = build_decisions_payload(
             model=self.model,
             prompt_text=prompt_text,
@@ -417,7 +481,52 @@ class MockDecisionClient:
         history_table: str,
         experience_hint: str,
         vision: CapturedVision | None = None,
+        takeoff_context: str | None = None,
     ) -> DecisionResult:
+        _ = takeoff_context
+        if stage == 4:
+            if snapshot.on_ground and snapshot.ias_kt < 55.0:
+                phase = "ground_roll"
+                pitch_probs = {"center": 0.90, "slight_pull": 0.10}
+                interval_probs = {"0.3s": 0.90, "1.0s": 0.10}
+                thr_probs = {"add": 0.95, "hold": 0.05}
+            elif snapshot.on_ground or snapshot.agl_ft < 50.0:
+                phase = "rotate"
+                pitch_probs = {"pull": 0.70, "slight_pull": 0.30}
+                interval_probs = {"0.3s": 0.90, "1.0s": 0.10}
+                thr_probs = {"add": 0.80, "hold": 0.20}
+            elif snapshot.agl_ft < 1000.0:
+                phase = "initial_climb"
+                pitch_probs = {"slight_pull": 0.65, "pull": 0.20, "center": 0.15}
+                interval_probs = {"1.0s": 0.70, "0.3s": 0.20, "2.5s": 0.10}
+                thr_probs = {"hold": 0.85, "add": 0.15}
+            else:
+                phase = "climb_complete"
+                pitch_probs = {"center": 0.80, "slight_pull": 0.20}
+                interval_probs = {"2.5s": 0.65, "4.0s": 0.25, "1.0s": 0.10}
+                thr_probs = {"hold": 0.90, "slight_down": 0.10}
+            roll_probs = {"center": 0.80, "slight_left": 0.10, "slight_right": 0.10}
+            fake_to = {
+                "answers": {
+                    "roll_cmd": {"type": "choice", "probabilities": roll_probs},
+                    "pitch_cmd": {"type": "choice", "probabilities": pitch_probs},
+                    "throttle_delta": {"type": "choice", "probabilities": thr_probs},
+                    "next_check_in": {"type": "choice", "probabilities": interval_probs},
+                    "takeoff_phase": {"type": "choice", "choice": phase, "probabilities": {phase: 0.9}},
+                },
+                "usageMetadata": {"total_input_tokens": 250 + (266 if vision else 0), "total_output_tokens": 0},
+            }
+            return parse_decision_response(
+                fake_to,
+                current_throttle=clamp(snapshot.throttle_pct / 100.0, 0.0, 1.0),
+                rtt_ms=1.0,
+                min_interval_s=self.min_interval_s,
+                max_interval_s=self.max_interval_s,
+                used_image=vision is not None,
+                image_framing=vision.framing if vision is not None else None,
+                is_mock=True,
+            )
+
         m = mission.lower()
         target_bank = 0.0
         if "left" in m:

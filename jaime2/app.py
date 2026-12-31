@@ -20,6 +20,7 @@ from .config import (
     MOZA_MTQ_PID,
     MOZA_MTQ_VID,
     RETURN_BUTTON,
+    STAGE_ALIASES,
     STAGE_LABELS,
     ImageMode,
     RuntimeConfig,
@@ -35,6 +36,20 @@ from .telemetry import FlightSnapshot, HistoryBuffer, VestibularInterrupt
 from .vision import ForwardVisionCapturer
 
 
+def signed_heading_error_deg(current_hdg: float, reference_hdg: float) -> float:
+    """Return signed heading drift in [-180, +180): positive = drifted right of runway."""
+    return ((current_hdg - reference_hdg + 180.0) % 360.0) - 180.0
+
+
+def parse_stage_arg(raw: str) -> int:
+    key = str(raw).strip().lower()
+    if key in STAGE_ALIASES:
+        return STAGE_ALIASES[key]
+    raise argparse.ArgumentTypeError(
+        f"不明なステージ指定です: {raw!r} (1|2|3|4|takeoff|a)"
+    )
+
+
 def should_send_image(
     *,
     stage: int,
@@ -44,6 +59,8 @@ def should_send_image(
     adaptive_interval_s: float,
     last_terrain_prob: float | None,
     interrupt_reason: str | None,
+    on_ground: bool = False,
+    agl_ft: float | None = None,
 ) -> bool:
     """Energy-saving forward-vision policy (no radar/terrain map cheats)."""
     if image_mode == "off":
@@ -53,6 +70,13 @@ def should_send_image(
     # Adaptive mode: Stage 1 & 2 rely purely on instruments to save tokens/TPM.
     if stage < 3:
         return False
+    if stage == 4:
+        # Watch runway centerline closely on ground roll and low AGL, then thin out once climbing safely.
+        if on_ground or (agl_ft is not None and agl_ft < 250.0):
+            return True
+        if interrupt_reason is not None:
+            return True
+        return (now_t_s - last_image_t_s) >= adaptive_interval_s
     if interrupt_reason is not None:
         return True
     if last_terrain_prob is not None and last_terrain_prob >= 0.45:
@@ -115,6 +139,8 @@ class Jaime2StudentPilot:
         self._last_save_count = len(self.experience.samples)
         self._latest_snapshot: FlightSnapshot | None = None
         self._bumpless_initialized = not config.start_delegated
+        self._takeoff_rwy_hdg: float | None = None
+        self._takeoff_field_elev_ft: float | None = None
 
     @property
     def authority(self) -> AuthorityMode:
@@ -132,6 +158,34 @@ class Jaime2StudentPilot:
     def _emit(self, msg: str) -> None:
         if not self.config.quiet:
             self._print(msg)
+
+    def _capture_takeoff_reference(self, snap: FlightSnapshot) -> None:
+        self._takeoff_rwy_hdg = snap.hdg_mag_deg
+        self._takeoff_field_elev_ft = snap.alt_msl_ft
+        self._emit(
+            f"[TAKEOFF] 滑走路基準を記録しました: rwy_hdg={snap.hdg_mag_deg:03.0f}° elev={snap.alt_msl_ft:.0f}ft"
+        )
+        self.recorder.record_event(
+            "takeoff_ref",
+            snap.t_s,
+            rwy_hdg_deg=round(snap.hdg_mag_deg, 1),
+            field_elev_ft=round(snap.alt_msl_ft, 1),
+        )
+
+    def _build_takeoff_context(self, snap: FlightSnapshot) -> tuple[str | None, float | None]:
+        if self.config.stage != 4:
+            return None, None
+        if self._takeoff_rwy_hdg is None:
+            self._capture_takeoff_reference(snap)
+        rwy_hdg = self._takeoff_rwy_hdg if self._takeoff_rwy_hdg is not None else snap.hdg_mag_deg
+        elev = self._takeoff_field_elev_ft if self._takeoff_field_elev_ft is not None else snap.alt_msl_ft
+        hdg_err = signed_heading_error_deg(snap.hdg_mag_deg, rwy_hdg)
+        alt_gain = snap.alt_msl_ft - elev
+        ctx = (
+            f"TO rwy_hdg={rwy_hdg:03.0f} hdg_err={hdg_err:+.1f}deg "
+            f"elev={elev:.0f}ft alt_gain={alt_gain:+.0f}ft on_gnd={int(snap.on_ground)}"
+        )
+        return ctx, hdg_err
 
     def _apply_pending_authority(self, snap: FlightSnapshot) -> None:
         with self._authority_lock:
@@ -156,6 +210,8 @@ class Jaime2StudentPilot:
             self._last_decision_t = None
             self._last_terrain_prob = None
             self.vestibular.arm(snap)
+            if self.config.stage == 4:
+                self._capture_takeoff_reference(snap)
             self._emit(f"[AUTH] 操縦権 -> JAIME2 ({reason}) | 初期引き継ぎ {bumpless.format_short()}")
         else:
             self._last_target_cmd = None
@@ -180,8 +236,11 @@ class Jaime2StudentPilot:
                 self.request_authority("captain", "console")
             elif low.startswith("stage "):
                 parts = low.split()
-                if len(parts) == 2 and parts[1] in ("1", "2", "3"):
-                    self.config.stage = int(parts[1])
+                if len(parts) == 2 and parts[1] in STAGE_ALIASES:
+                    self.config.stage = STAGE_ALIASES[parts[1]]
+                    if self.config.stage == 4:
+                        self._takeoff_rwy_hdg = None
+                        self._takeoff_field_elev_ft = None
                     self.recorder.record_event("stage", t_s, stage=self.config.stage)
                     self._emit(f"[STAGE] -> {STAGE_LABELS[self.config.stage]}")
             elif low.startswith("img "):
@@ -276,6 +335,8 @@ class Jaime2StudentPilot:
                 adaptive_interval_s=self.config.adaptive_image_interval_s,
                 last_terrain_prob=self._last_terrain_prob,
                 interrupt_reason=interrupt_reason,
+                on_ground=snap.on_ground,
+                agl_ft=snap.agl_ft,
             )
             vision = None
             if use_img and self.vision_capturer is not None:
@@ -287,6 +348,7 @@ class Jaime2StudentPilot:
 
             hist_text = self.history.format_recent_table(t_s)
             exp_hint = self.experience.summarize_for_prompt(snap)
+            to_ctx, hdg_err = self._build_takeoff_context(snap)
 
             try:
                 decision = self.decision_client.decide(
@@ -296,6 +358,7 @@ class Jaime2StudentPilot:
                     history_table=hist_text,
                     experience_hint=exp_hint,
                     vision=vision,
+                    takeoff_context=to_ctx,
                 )
             except Exception as exc:
                 self.recorder.record_event("api_error", t_s, error=str(exc))
@@ -337,9 +400,11 @@ class Jaime2StudentPilot:
             int_tag = f" INT:{interrupt_reason}" if interrupt_reason else ""
             terr_tag = f" TERR={decision.terrain_ahead_prob:.2f}" if decision.terrain_ahead_prob is not None else ""
             act_tag = f" ACT={decision.terrain_action}" if decision.terrain_action and decision.terrain_action != "none" else ""
+            to_tag = f" PH={decision.takeoff_phase}" if decision.takeoff_phase else ""
+            err_tag = f" dH={hdg_err:+.1f}" if hdg_err is not None else ""
             self._emit(
                 f"[J2] t={t_s:5.1f}s S{self.config.stage} | next={decision.next_check_in_s:.1f}s "
-                f"rtt={decision.rtt_ms:.0f}ms tok={decision.input_tokens}{img_tag}{int_tag}{terr_tag}{act_tag} | "
+                f"rtt={decision.rtt_ms:.0f}ms tok={decision.input_tokens}{img_tag}{int_tag}{terr_tag}{act_tag}{to_tag}{err_tag} | "
                 f"{sent_cmd.format_short()} | IAS={snap.ias_kt:.0f} ALT={snap.alt_msl_ft:.0f} B={snap.bank_deg:+.1f}"
             )
             return False, decision
@@ -408,6 +473,7 @@ def map_keypress_to_command(key: str, ext_key: str | None = None) -> str | None:
         "1": "stage 1",
         "2": "stage 2",
         "3": "stage 3",
+        "4": "stage 4",
         "q": "quit",
         "s": "status",
         "t": "take",
@@ -470,7 +536,12 @@ def _start_stdin_reader(pilot: Jaime2StudentPilot, stop_event: threading.Event) 
 
 def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="JAIME2 v0.1 — Student Pilot (Gemini Decision 2, 3-axis only)")
-    p.add_argument("--stage", type=int, choices=(1, 2, 3), default=1, help="実験ステージ (1:直進 / 2:旋回 / 3:山回避)")
+    p.add_argument(
+        "--stage",
+        type=parse_stage_arg,
+        default=1,
+        help="実験ステージ (1:直進 / 2:旋回 / 3:山回避 / 4|a|takeoff:離陸＆初期上昇)",
+    )
     p.add_argument("--mission", default="straight", help="初期ミッション指示 (例: straight, right, left, climb)")
     p.add_argument("--model", default=DEFAULT_DECISION_MODEL, help=f"Decision モデル (既定: {DEFAULT_DECISION_MODEL})")
     p.add_argument(
@@ -602,7 +673,7 @@ def main(argv: list[str] | None = None) -> int:
         f"[READY] JAIME2 v0.1 (Student Pilot) | stage={STAGE_LABELS[config.stage]} "
         f"| mission={config.mission!r} | auth={pilot.authority}\n"
         f"        矢印キー(即時): ←左旋回 / →右旋回 / ↑上昇 / ↓降下 / Space直進\n"
-        f"        その他(即時): 1-3:Stage / i:画像モード / f:crop↔full / t:委譲 / r:返却 / s:状態 / q:終了\n"
+        f"        その他(即時): 1-4:Stage(4=離陸) / i:画像モード / f:crop↔full / t:委譲 / r:返却 / s:状態 / q:終了\n"
         f"        ログ: {recorder.path}"
     )
 

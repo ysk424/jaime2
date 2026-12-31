@@ -118,6 +118,7 @@ class FlightRecorder:
                 "image_framing": decision.image_framing,
                 "terrain_ahead_prob": decision.terrain_ahead_prob,
                 "terrain_action": decision.terrain_action,
+                "takeoff_phase": decision.takeoff_phase,
                 "is_mock": decision.is_mock,
                 "snapshot": snapshot.to_dict(),
                 "target_command": decision.target_command.to_dict(),
