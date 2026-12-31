@@ -523,7 +523,7 @@ def main(argv: list[str] | None = None) -> int:
             if init_btn_mode == "jaime2" and not config.start_delegated:
                 print(
                     f"[HID] 現在 Btn {config.delegate_button} 側です。安全のため機長保持で開始します。"
-                    f"一度 {config.return_btn} へ戻してから {config.delegate_button} へ入れてください。"
+                    f"一度 {config.return_button} へ戻してから {config.delegate_button} へ入れてください。"
                 )
         except OSError as exc:
             print(f"[HID] MOZA デバイスを開けませんでした ({exc})。コンソール take / release を使用できます。")
