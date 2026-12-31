@@ -50,13 +50,41 @@ JAIME2 は、最初から完璧なオートパイロットを目指すプロジ�
 
 ---
 
+## 使い方（v0.1 スチューデントパイロット）
+
+```powershell
+# 1. セットアップ（Python 3.13）
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -U pip setuptools wheel
+.\.venv\Scripts\python.exe -m pip install -e .\vendor\simconnect-py313 --no-build-isolation
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]" --no-build-isolation
+
+# 2. オフライン動作確認（MSFS / API なし）
+./start.ps1 --mock --no-hid --start-delegated --duration 15
+
+# 3. 実機テスト（山中の Skyhawk / 空中スタート）
+#    Stage 1: まっすぐ飛ぶ（計器のみ・省エネ可変周波数）
+./start.ps1 --stage 1 --mission straight
+
+#    Stage 2: 旋回を指示したら旋回する
+./start.ps1 --stage 2 --mission straight
+
+#    Stage 3: 山を避けて飛ぶ（前方画像・風防トリミング / 間引き）
+./start.ps1 --stage 3 --image-mode adaptive --framing crop
+```
+
+実行中のコンソール操作：`straight` / `left` / `right` / `climb` / `descend` / `stage <1|2|3>` / `img <off|adaptive|always|crop|full>` / `take` / `release` / `status` / `quit`
+
+> **合格基準は人間の試験官と同じです。** 自動テストは配線・安全・省エネ・記録の健全性だけを検証します。飛行の上手さは機長が実際に乗って判断します。
+
 ## ドキュメント
 
 - [docs/DESIGN.md](docs/DESIGN.md) — 全体アーキテクチャ、可変周波数、経験メモリ、操縦権限モデル、最小計器・視覚入力、Stage 1〜3 実験計画、ログ仕様、ロードマップ
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — 同梱する MIT ライセンス部品（`vendor/simconnect-py313`）の表記
 
 ## 現在のステータス
 
-**設計・方針策定フェーズ（コード実装前）**
+**v0.1 スチューデントパイロット 初期実装完了（Stage 1〜3 検証・実機チューニング待ち）**
 
 ## ライセンス
 

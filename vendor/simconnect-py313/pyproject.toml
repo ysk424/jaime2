@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "simconnect-py313"
+version = "0.5.0"
+description = "Python 3.13 & MSFS 2024 ready SimConnect ctypes wrapper (MIT fork of pysimconnect)"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.13"
+authors = [
+    { name = "ysk424" },
+]
+keywords = ["SimConnect", "MSFS", "MSFS2024", "FlightSimulator", "ctypes", "Python313"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.13",
+]
+dependencies = []
+
+[tool.setuptools.packages.find]
+include = ["simconnect*"]
+
+[tool.setuptools.package-data]
+simconnect = ["scvars.json"]

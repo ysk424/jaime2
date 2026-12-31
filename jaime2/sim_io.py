@@ -1,0 +1,156 @@
+"""MSFS 2024 SimConnect I/O (universal physical SimVars + 3-axis events only) and offline MockSimIO."""
+
+from __future__ import annotations
+
+import math
+import time
+from typing import Protocol
+
+from simconnect import SimConnect
+
+from .control import AxisCommand, clamp
+from .telemetry import UNIVERSAL_SIMVARS, FlightSnapshot
+
+
+class SimIO(Protocol):
+    def read_snapshot(self, t_s: float) -> FlightSnapshot | None: ...
+    def send_axes(self, cmd: AxisCommand) -> None: ...
+    def close(self) -> None: ...
+
+
+class SimConnectIO:
+    """Connects to MSFS 2024 via vendored simconnect-py313; sends ONLY Throttle / Aileron / Elevator."""
+
+    def __init__(self, *, dll_path: str | None = None, name: str = "JAIME2_StudentPilot") -> None:
+        self._sc = SimConnect(name=name, dll_path=dll_path, verbose=False)
+
+    def read_snapshot(self, t_s: float) -> FlightSnapshot | None:
+        raw = self._sc.get_simdata(UNIVERSAL_SIMVARS, timeout_seconds=0.8)
+        if not raw:
+            return None
+        return FlightSnapshot.from_simdata(dict(raw), t_s=t_s)
+
+    def send_axes(self, cmd: AxisCommand) -> None:
+        events = cmd.to_simconnect_events()
+        for event_name, value in events.items():
+            self._sc.send_event(event_name, int(value))
+
+    def close(self) -> None:
+        self._sc.Close()
+
+
+class MockSimIO:
+    """Simple offline Skyhawk-like flight physics mock for testing without MSFS 2024."""
+
+    def __init__(
+        self,
+        *,
+        aircraft: str = "Cessna Skyhawk 172SP (MOCK)",
+        start_alt_ft: float = 4200.0,
+        start_agl_ft: float = 1600.0,
+        start_ias_kt: float = 98.0,
+        wind_dir_deg: float = 270.0,
+        wind_kt: float = 6.0,
+    ) -> None:
+        self.aircraft = aircraft
+        self.alt_msl_ft = float(start_alt_ft)
+        self.agl_ft = float(start_agl_ft)
+        self.ias_kt = float(start_ias_kt)
+        self.vs_fpm = 0.0
+        self.pitch_deg = 0.0
+        self.bank_deg = 0.0
+        self.hdg_deg = 90.0
+        self.pitch_rate = 0.0
+        self.roll_rate = 0.0
+        self.yaw_rate = 0.0
+        self.throttle = 0.65
+        self.roll_in = 0.0
+        self.pitch_in = 0.0
+        self.wind_dir_deg = float(wind_dir_deg)
+        self.wind_kt = float(wind_kt)
+        self.on_ground = False
+        self._last_t: float | None = None
+        self.sent_count = 0
+        self.last_sent: AxisCommand | None = None
+
+    def _advance(self, t_s: float) -> None:
+        if self._last_t is None:
+            self._last_t = t_s
+            return
+        dt = clamp(t_s - self._last_t, 0.0, 0.5)
+        self._last_t = t_s
+        if dt <= 0.0 or self.on_ground:
+            return
+
+        # Mild airframe response + subtle turbulence wave
+        gust_roll = 0.8 * math.sin(t_s * 0.7)
+        gust_pitch = 0.3 * math.cos(t_s * 0.5)
+        target_roll_rate = self.roll_in * 42.0 - self.bank_deg * 0.35 + gust_roll
+        target_pitch_rate = self.pitch_in * 24.0 - self.pitch_deg * 0.65 + gust_pitch
+
+        self.roll_rate += (target_roll_rate - self.roll_rate) * min(1.0, dt * 4.0)
+        self.pitch_rate += (target_pitch_rate - self.pitch_rate) * min(1.0, dt * 3.5)
+        self.bank_deg = clamp(self.bank_deg + self.roll_rate * dt, -85.0, 85.0)
+        self.pitch_deg = clamp(self.pitch_deg + self.pitch_rate * dt, -45.0, 45.0)
+
+        self.yaw_rate = 1091.0 * math.tan(math.radians(self.bank_deg)) / max(40.0, self.ias_kt)
+        self.hdg_deg = (self.hdg_deg + self.yaw_rate * dt) % 360.0
+
+        target_ias = 58.0 + self.throttle * 72.0 - self.pitch_deg * 2.1
+        self.ias_kt = max(35.0, self.ias_kt + (target_ias - self.ias_kt) * min(1.0, dt * 0.45))
+
+        target_vs = (self.pitch_deg * 170.0) + ((self.throttle - 0.65) * 900.0)
+        self.vs_fpm += (target_vs - self.vs_fpm) * min(1.0, dt * 1.1)
+
+        d_alt = (self.vs_fpm / 60.0) * dt
+        self.alt_msl_ft += d_alt
+        self.agl_ft += d_alt
+        if self.agl_ft <= 0.0:
+            self.agl_ft = 0.0
+            self.on_ground = True
+
+    def read_snapshot(self, t_s: float) -> FlightSnapshot:
+        self._advance(t_s)
+        g_force = 1.0 / max(0.3, math.cos(math.radians(self.bank_deg))) + (self.pitch_rate * 0.02)
+        return FlightSnapshot(
+            t_s=t_s,
+            aircraft=self.aircraft,
+            alt_msl_ft=self.alt_msl_ft,
+            agl_ft=self.agl_ft,
+            ias_kt=self.ias_kt,
+            tas_kt=self.ias_kt * 1.06,
+            gs_kt=max(20.0, self.ias_kt * 1.06 - self.wind_kt * 0.3),
+            vs_fpm=self.vs_fpm,
+            pitch_deg=self.pitch_deg,
+            bank_deg=self.bank_deg,
+            hdg_mag_deg=self.hdg_deg,
+            pitch_rate_dps=self.pitch_rate,
+            yaw_rate_dps=self.yaw_rate,
+            roll_rate_dps=self.roll_rate,
+            aoa_deg=clamp(4.0 + self.pitch_deg * 0.4, -8.0, 20.0),
+            g_force=clamp(g_force, -1.0, 4.5),
+            slip_ball=self.roll_in * 8.0,
+            stall_warn=self.ias_kt < 50.0,
+            overspeed_warn=self.ias_kt > 158.0,
+            on_ground=self.on_ground,
+            throttle_pct=self.throttle * 100.0,
+            eng_rpm=700.0 + self.throttle * 1950.0,
+            turb_n1_pct=0.0,
+            elevator_pos=self.pitch_in,
+            aileron_pos=self.roll_in,
+            wind_dir_deg=self.wind_dir_deg,
+            wind_kt=self.wind_kt,
+        )
+
+    def send_axes(self, cmd: AxisCommand) -> None:
+        c = cmd.clamped()
+        self.throttle = c.throttle
+        self.roll_in = c.roll
+        self.pitch_in = c.pitch
+        self.sent_count += 1
+        self.last_sent = c
+        if self._last_t is None:
+            self._last_t = time.monotonic()
+
+    def close(self) -> None:
+        return None

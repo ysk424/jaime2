@@ -1,0 +1,433 @@
+"""Gemini Decision 2 client, energy-saving prompt builder, adaptive cadence selector, and offline mock."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+import math
+import time
+from typing import Any
+import urllib.error
+import urllib.request
+
+from .config import DECISION_INPUT_USD_PER_1M, DEFAULT_DECISION_MODEL, STAGE_LABELS
+from .control import AxisCommand, clamp, probability_weighted_value
+from .telemetry import FlightSnapshot
+from .vision import CapturedVision
+
+DECISIONS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/decisions"
+
+# Stick-position choices avoid unbounded runaway during slow (2-4 s) adaptive cadence checks.
+ROLL_CMD_VALUES: dict[str, float] = {
+    "hard_left": -0.45,
+    "left": -0.22,
+    "slight_left": -0.08,
+    "center": 0.0,
+    "slight_right": 0.08,
+    "right": 0.22,
+    "hard_right": 0.45,
+}
+PITCH_CMD_VALUES: dict[str, float] = {
+    "push_hard": -0.40,
+    "push": -0.18,
+    "slight_push": -0.06,
+    "center": 0.0,
+    "slight_pull": 0.06,
+    "pull": 0.18,
+    "pull_hard": 0.40,
+}
+THROTTLE_DELTA_VALUES: dict[str, float] = {
+    "cut": -0.15,
+    "slight_down": -0.05,
+    "hold": 0.0,
+    "slight_up": 0.05,
+    "add": 0.15,
+}
+CHECK_INTERVAL_VALUES: dict[str, float] = {
+    "0.3s": 0.3,
+    "1.0s": 1.0,
+    "2.5s": 2.5,
+    "4.0s": 4.0,
+}
+
+ROLL_CRITERIA: dict[str, str] = {
+    "hard_left": "Strong left aileron (fast left bank or urgent left turn/avoidance).",
+    "left": "Moderate left aileron (steady left turn or correcting strong right bank).",
+    "slight_left": "Gentle left aileron (small correction or shallow left bank).",
+    "center": "Aileron centered (hold current roll attitude).",
+    "slight_right": "Gentle right aileron (small correction or shallow right bank).",
+    "right": "Moderate right aileron (steady right turn or correcting strong left bank).",
+    "hard_right": "Strong right aileron (fast right bank or urgent right turn/avoidance).",
+}
+PITCH_CRITERIA: dict[str, str] = {
+    "push_hard": "Strong nose-down elevator (urgent recovery from high pitch/stall).",
+    "push": "Moderate nose-down elevator (descend or lower nose noticeably).",
+    "slight_push": "Gentle nose-down elevator (small pitch-down trim feel).",
+    "center": "Elevator centered (hold current pitch feel).",
+    "slight_pull": "Gentle nose-up elevator (small pitch-up or gentle climb).",
+    "pull": "Moderate nose-up elevator (climb smoothly or flare out of descent).",
+    "pull_hard": "Strong nose-up elevator (urgent climb to clear terrain ahead).",
+}
+THROTTLE_CRITERIA: dict[str, str] = {
+    "cut": "Reduce throttle strongly (too fast or steep descent).",
+    "slight_down": "Reduce throttle slightly.",
+    "hold": "Keep current throttle setting.",
+    "slight_up": "Add throttle slightly.",
+    "add": "Add throttle strongly (low speed, climbing, or clearing ridge).",
+}
+INTERVAL_CRITERIA: dict[str, str] = {
+    "0.3s": "Urgent/dynamic: mountain close, steep upset, active rapid maneuver, or high risk.",
+    "1.0s": "Active: turning, adjusting attitude, or flying in tighter terrain.",
+    "2.5s": "Routine: mildly correcting or calm gentle cruise with good margin.",
+    "4.0s": "Relaxed: steady wings-level flight with open margin; save attention/API load.",
+}
+
+
+@dataclass(frozen=True)
+class DecisionResult:
+    target_command: AxisCommand
+    next_check_in_s: float
+    terrain_ahead_prob: float | None
+    rtt_ms: float
+    input_tokens: int
+    output_tokens: int
+    estimated_usd: float
+    raw_answers: dict[str, Any]
+    used_image: bool
+    image_framing: str | None
+    is_mock: bool = False
+
+
+def build_prompt_text(
+    *,
+    stage: int,
+    mission: str,
+    snapshot: FlightSnapshot,
+    history_table: str,
+    experience_hint: str,
+    has_image: bool,
+) -> str:
+    """Build a minimal, token-lean context block for Gemini Decision 2."""
+    stage_label = STAGE_LABELS.get(stage, f"S{stage}")
+    vision_note = "IMG=fwd_view" if has_image else "IMG=none"
+    return (
+        f"JAIME2 StudentPilot | {stage_label} | M={mission} | {vision_note}\n"
+        f"3-axis only (T/R/P), smooth human flying, no autopilot.\n"
+        f"NOW {snapshot.format_compact()}\n"
+        f"{experience_hint}\n"
+        f"HIST:\n{history_table}"
+    )
+
+
+def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, Any]:
+    """Minimal question set per stage to stay energy-efficient."""
+    questions: dict[str, Any] = {
+        "roll_cmd": {
+            "type": "choice",
+            "instructions": "Choose target aileron stick position for mission M (smooth, human-like).",
+            "criteria": ROLL_CRITERIA,
+        },
+        "pitch_cmd": {
+            "type": "choice",
+            "instructions": "Choose target elevator stick position for mission M (smooth, human-like).",
+            "criteria": PITCH_CRITERIA,
+        },
+        "throttle_delta": {
+            "type": "choice",
+            "instructions": "Choose throttle adjustment from current THR% for safe smooth flight.",
+            "criteria": THROTTLE_CRITERIA,
+        },
+        "next_check_in": {
+            "type": "choice",
+            "instructions": "How soon should you re-check flight state? Prefer longer intervals when calm to save energy.",
+            "criteria": INTERVAL_CRITERIA,
+        },
+    }
+    if stage >= 3 or include_terrain:
+        questions["terrain_ahead"] = {
+            "type": "noul",
+            "instructions": "In the visible forward view, is terrain or a ridge close enough to require avoidance soon?",
+        }
+    return questions
+
+
+def build_decisions_payload(
+    *,
+    model: str,
+    prompt_text: str,
+    questions: dict[str, Any],
+    vision: CapturedVision | None = None,
+) -> dict[str, Any]:
+    """Construct the exact JSON payload for POST /v1beta/decisions."""
+    if vision is None:
+        input_field: Any = prompt_text
+    else:
+        input_field = [
+            {"type": "text", "text": prompt_text},
+            {
+                "type": "image",
+                "inline_data": {
+                    "mime_type": "image/jpeg",
+                    "data": vision.to_base64(),
+                },
+            },
+        ]
+    return {
+        "model": model,
+        "input": input_field,
+        "questions": questions,
+    }
+
+
+def _extract_choice_probs(answer: Any) -> dict[str, float]:
+    if not isinstance(answer, dict):
+        return {}
+    probs = answer.get("probabilities")
+    if isinstance(probs, dict):
+        return {str(k): float(v) for k, v in probs.items()}
+    chosen = answer.get("choice")
+    if chosen is not None:
+        return {str(chosen): 1.0}
+    return {}
+
+
+def parse_decision_response(
+    response_json: dict[str, Any],
+    *,
+    current_throttle: float,
+    rtt_ms: float,
+    min_interval_s: float = 0.3,
+    max_interval_s: float = 4.0,
+    used_image: bool = False,
+    image_framing: str | None = None,
+    is_mock: bool = False,
+) -> DecisionResult:
+    """Parse Decision 2 calibrated probabilities into smooth continuous 3-axis targets."""
+    answers = response_json.get("answers", {})
+    if not isinstance(answers, dict):
+        answers = {}
+
+    roll_probs = _extract_choice_probs(answers.get("roll_cmd"))
+    pitch_probs = _extract_choice_probs(answers.get("pitch_cmd"))
+    thr_probs = _extract_choice_probs(answers.get("throttle_delta"))
+    interval_probs = _extract_choice_probs(answers.get("next_check_in"))
+
+    roll_target = probability_weighted_value(roll_probs, ROLL_CMD_VALUES, fallback=0.0)
+    pitch_target = probability_weighted_value(pitch_probs, PITCH_CMD_VALUES, fallback=0.0)
+    thr_delta = probability_weighted_value(thr_probs, THROTTLE_DELTA_VALUES, fallback=0.0)
+
+    next_check = probability_weighted_value(interval_probs, CHECK_INTERVAL_VALUES, fallback=1.0)
+    # If urgent probability is meaningful, bias faster like a human waking up.
+    urgent_p = float(interval_probs.get("0.3s", 0.0))
+    if urgent_p >= 0.45:
+        next_check = min(next_check, 0.35)
+    next_check = clamp(next_check, min_interval_s, max_interval_s)
+
+    terrain_prob: float | None = None
+    terrain_ans = answers.get("terrain_ahead")
+    if isinstance(terrain_ans, dict) and terrain_ans.get("noul") is not None:
+        terrain_prob = clamp(float(terrain_ans["noul"]), 0.0, 1.0)
+
+    usage = response_json.get("usageMetadata", {})
+    if not isinstance(usage, dict):
+        usage = {}
+    in_tok = int(usage.get("total_input_tokens", 0) or 0)
+    out_tok = int(usage.get("total_output_tokens", 0) or 0)
+    est_usd = (in_tok / 1_000_000.0) * DECISION_INPUT_USD_PER_1M
+
+    return DecisionResult(
+        target_command=AxisCommand(
+            throttle=current_throttle + thr_delta,
+            roll=roll_target,
+            pitch=pitch_target,
+        ).clamped(),
+        next_check_in_s=round(next_check, 3),
+        terrain_ahead_prob=terrain_prob,
+        rtt_ms=round(rtt_ms, 1),
+        input_tokens=in_tok,
+        output_tokens=out_tok,
+        estimated_usd=est_usd,
+        raw_answers=answers,
+        used_image=used_image,
+        image_framing=image_framing,
+        is_mock=is_mock,
+    )
+
+
+class GeminiDecisionClient:
+    """Zero-dependency REST client for Gemini Decisions API (gemini-decision-2)."""
+
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        model: str = DEFAULT_DECISION_MODEL,
+        timeout_s: float = 5.0,
+        min_interval_s: float = 0.3,
+        max_interval_s: float = 4.0,
+    ) -> None:
+        self.api_key = api_key
+        self.model = model
+        self.timeout_s = max(0.5, float(timeout_s))
+        self.min_interval_s = float(min_interval_s)
+        self.max_interval_s = float(max_interval_s)
+
+    def decide(
+        self,
+        *,
+        stage: int,
+        mission: str,
+        snapshot: FlightSnapshot,
+        history_table: str,
+        experience_hint: str,
+        vision: CapturedVision | None = None,
+    ) -> DecisionResult:
+        prompt_text = build_prompt_text(
+            stage=stage,
+            mission=mission,
+            snapshot=snapshot,
+            history_table=history_table,
+            experience_hint=experience_hint,
+            has_image=vision is not None,
+        )
+        questions = build_questions(stage, include_terrain=vision is not None)
+        payload = build_decisions_payload(
+            model=self.model,
+            prompt_text=prompt_text,
+            questions=questions,
+            vision=vision,
+        )
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            DECISIONS_ENDPOINT,
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": self.api_key,
+            },
+            method="POST",
+        )
+        t0 = time.perf_counter()
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+                raw_json = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                detail = exc.read().decode("utf-8", errors="ignore")[:300]
+            except Exception:
+                pass
+            raise RuntimeError(f"Decisions API HTTP {exc.code}: {detail}") from exc
+        rtt_ms = (time.perf_counter() - t0) * 1000.0
+        return parse_decision_response(
+            raw_json,
+            current_throttle=clamp(snapshot.throttle_pct / 100.0, 0.0, 1.0),
+            rtt_ms=rtt_ms,
+            min_interval_s=self.min_interval_s,
+            max_interval_s=self.max_interval_s,
+            used_image=vision is not None,
+            image_framing=vision.framing if vision is not None else None,
+            is_mock=False,
+        )
+
+
+class MockDecisionClient:
+    """Offline mock emitting realistic Decision 2 probability shapes for pipeline & logging tests."""
+
+    def __init__(
+        self,
+        *,
+        min_interval_s: float = 0.3,
+        max_interval_s: float = 4.0,
+    ) -> None:
+        self.min_interval_s = float(min_interval_s)
+        self.max_interval_s = float(max_interval_s)
+
+    def decide(
+        self,
+        *,
+        stage: int,
+        mission: str,
+        snapshot: FlightSnapshot,
+        history_table: str,
+        experience_hint: str,
+        vision: CapturedVision | None = None,
+    ) -> DecisionResult:
+        m = mission.lower()
+        target_bank = 0.0
+        if "left" in m:
+            target_bank = -18.0
+        elif "right" in m:
+            target_bank = 18.0
+
+        bank_err = target_bank - snapshot.bank_deg
+        if abs(bank_err) < 2.5:
+            roll_probs = {"center": 0.85, "slight_left": 0.075, "slight_right": 0.075}
+        elif bank_err > 10.0:
+            roll_probs = {"right": 0.70, "slight_right": 0.25, "center": 0.05}
+        elif bank_err > 0.0:
+            roll_probs = {"slight_right": 0.75, "center": 0.25}
+        elif bank_err < -10.0:
+            roll_probs = {"left": 0.70, "slight_left": 0.25, "center": 0.05}
+        else:
+            roll_probs = {"slight_left": 0.75, "center": 0.25}
+
+        target_pitch = 0.0
+        if "climb" in m:
+            target_pitch = 5.0
+        elif "descend" in m:
+            target_pitch = -4.0
+
+        pitch_err = target_pitch - snapshot.pitch_deg
+        if abs(pitch_err) < 1.5:
+            pitch_probs = {"center": 0.85, "slight_pull": 0.075, "slight_push": 0.075}
+        elif pitch_err > 0.0:
+            pitch_probs = {"slight_pull": 0.75, "pull": 0.15, "center": 0.10}
+        else:
+            pitch_probs = {"slight_push": 0.75, "push": 0.15, "center": 0.10}
+
+        if snapshot.ias_kt < 85.0:
+            thr_probs = {"slight_up": 0.70, "add": 0.20, "hold": 0.10}
+        elif snapshot.ias_kt > 115.0:
+            thr_probs = {"slight_down": 0.70, "cut": 0.15, "hold": 0.15}
+        else:
+            thr_probs = {"hold": 0.85, "slight_up": 0.075, "slight_down": 0.075}
+
+        calm = abs(bank_err) < 3.0 and abs(pitch_err) < 2.0 and not snapshot.stall_warn
+        if snapshot.stall_warn or abs(snapshot.bank_deg) > 30.0:
+            interval_probs = {"0.3s": 0.85, "1.0s": 0.15}
+        elif not calm or "turn" in m or "left" in m or "right" in m:
+            interval_probs = {"1.0s": 0.75, "2.5s": 0.15, "0.3s": 0.10}
+        else:
+            interval_probs = {"4.0s": 0.55, "2.5s": 0.35, "1.0s": 0.10}
+
+        answers: dict[str, Any] = {
+            "roll_cmd": {"type": "choice", "probabilities": roll_probs},
+            "pitch_cmd": {"type": "choice", "probabilities": pitch_probs},
+            "throttle_delta": {"type": "choice", "probabilities": thr_probs},
+            "next_check_in": {"type": "choice", "probabilities": interval_probs},
+        }
+        if stage >= 3 or vision is not None:
+            answers["terrain_ahead"] = {"type": "noul", "noul": 0.12 if snapshot.agl_ft > 600 else 0.78}
+
+        in_tok = 220 + (266 if vision is not None else 0)
+        fake = {
+            "answers": answers,
+            "usageMetadata": {
+                "total_input_tokens": in_tok,
+                "total_output_tokens": 0,
+                "total_tokens": in_tok,
+            },
+        }
+        # Simulate human-like ~150 ms response time? Keep fast (0.5 ms) for offline tests.
+        _ = (history_table, experience_hint, math.isfinite(snapshot.ias_kt))
+        return parse_decision_response(
+            fake,
+            current_throttle=clamp(snapshot.throttle_pct / 100.0, 0.0, 1.0),
+            rtt_ms=1.0,
+            min_interval_s=self.min_interval_s,
+            max_interval_s=self.max_interval_s,
+            used_image=vision is not None,
+            image_framing=vision.framing if vision is not None else None,
+            is_mock=True,
+        )

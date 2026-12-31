@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=77.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jaime2"
+version = "0.1.0"
+description = "JAIME2 v0.1 — Student Pilot humanoid flight controller for MSFS 2024 (Gemini Decision 2, 3-axis only)"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.13"
+authors = [
+    { name = "ysk424" },
+]
+dependencies = [
+    "simconnect-py313",
+    "mss>=9.0",
+    "pillow>=10.0",
+]
+
+[project.scripts]
+jaime2 = "jaime2.app:main"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.setuptools.packages.find]
+include = ["jaime2*"]
