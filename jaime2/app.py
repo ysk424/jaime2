@@ -336,9 +336,10 @@ class Jaime2StudentPilot:
             img_tag = f" img:{decision.image_framing}" if decision.used_image else ""
             int_tag = f" INT:{interrupt_reason}" if interrupt_reason else ""
             terr_tag = f" TERR={decision.terrain_ahead_prob:.2f}" if decision.terrain_ahead_prob is not None else ""
+            act_tag = f" ACT={decision.terrain_action}" if decision.terrain_action and decision.terrain_action != "none" else ""
             self._emit(
                 f"[J2] t={t_s:5.1f}s S{self.config.stage} | next={decision.next_check_in_s:.1f}s "
-                f"rtt={decision.rtt_ms:.0f}ms tok={decision.input_tokens}{img_tag}{int_tag}{terr_tag} | "
+                f"rtt={decision.rtt_ms:.0f}ms tok={decision.input_tokens}{img_tag}{int_tag}{terr_tag}{act_tag} | "
                 f"{sent_cmd.format_short()} | IAS={snap.ias_kt:.0f} ALT={snap.alt_msl_ft:.0f} B={snap.bank_deg:+.1f}"
             )
             return False, decision

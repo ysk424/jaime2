@@ -83,6 +83,14 @@ INTERVAL_CRITERIA: dict[str, str] = {
 }
 
 
+TERRAIN_ACTION_CRITERIA: dict[str, str] = {
+    "none": "Path ahead looks clear; follow mission normally.",
+    "climb_early": "Ridge/terrain visible ahead; start climbing decisively now with power to clear it.",
+    "bank_left": "Climb alone won't clear terrain ahead; left side looks more open, turn left.",
+    "bank_right": "Climb alone won't clear terrain ahead; right side looks more open, turn right.",
+}
+
+
 @dataclass(frozen=True)
 class DecisionResult:
     target_command: AxisCommand
@@ -97,6 +105,7 @@ class DecisionResult:
     image_framing: str | None
     is_mock: bool = False
     raw_usage: dict[str, Any] | None = None
+    terrain_action: str | None = None
 
 
 def build_prompt_text(
@@ -111,9 +120,14 @@ def build_prompt_text(
     """Build a minimal, token-lean context block for Gemini Decision 2."""
     stage_label = STAGE_LABELS.get(stage, f"S{stage}")
     vision_note = "IMG=fwd_view" if has_image else "IMG=none"
+    terrain_rule = (
+        " If terrain is ahead, start climbing early; if climb won't clear it in time, bank toward open sky (L/R)."
+        if has_image
+        else ""
+    )
     return (
         f"JAIME2 StudentPilot | {stage_label} | M={mission} | {vision_note}\n"
-        f"3-axis only (T/R/P), smooth human flying, no autopilot.\n"
+        f"3-axis only (T/R/P), smooth human flying, no autopilot.{terrain_rule}\n"
         f"NOW {snapshot.format_compact()}\n"
         f"{experience_hint}\n"
         f"HIST:\n{history_table}"
@@ -125,17 +139,23 @@ def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, A
     questions: dict[str, Any] = {
         "roll_cmd": {
             "type": "choice",
-            "instructions": "Choose target aileron stick position for mission M (smooth, human-like).",
+            "instructions": (
+                "Choose target aileron stick position. Follow mission M; if terrain ahead cannot be cleared "
+                "by climbing in time, bank smoothly toward the more open side."
+            ),
             "criteria": ROLL_CRITERIA,
         },
         "pitch_cmd": {
             "type": "choice",
-            "instructions": "Choose target elevator stick position for mission M (smooth, human-like).",
+            "instructions": (
+                "Choose target elevator stick position. Follow mission M; as soon as a ridge/terrain is visible "
+                "ahead, climb decisively right away."
+            ),
             "criteria": PITCH_CRITERIA,
         },
         "throttle_delta": {
             "type": "choice",
-            "instructions": "Choose throttle adjustment from current THR% for safe smooth flight.",
+            "instructions": "Choose throttle adjustment from current THR%; add power promptly when climbing over terrain.",
             "criteria": THROTTLE_CRITERIA,
         },
         "next_check_in": {
@@ -148,7 +168,12 @@ def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, A
     if include_terrain:
         questions["terrain_ahead"] = {
             "type": "noul",
-            "instructions": "In the visible forward view, is terrain or a ridge close enough to require avoidance soon?",
+            "instructions": "In the visible forward view, is terrain or a ridge close enough to require avoidance or early climb?",
+        }
+        questions["terrain_action"] = {
+            "type": "choice",
+            "instructions": "If terrain is visible ahead, choose the best pilot response (early climb first; turn left/right if too late to climb over).",
+            "criteria": TERRAIN_ACTION_CRITERIA,
         }
     _ = stage
     return questions
@@ -260,6 +285,16 @@ def parse_decision_response(
     if isinstance(terrain_ans, dict) and terrain_ans.get("noul") is not None:
         terrain_prob = clamp(float(terrain_ans["noul"]), 0.0, 1.0)
 
+    terrain_action: str | None = None
+    action_ans = answers.get("terrain_action")
+    if isinstance(action_ans, dict):
+        if action_ans.get("choice") is not None:
+            terrain_action = str(action_ans["choice"])
+        else:
+            ap = _extract_choice_probs(action_ans)
+            if ap:
+                terrain_action = max(ap, key=ap.__getitem__)
+
     in_tok, out_tok, raw_usage = _extract_usage_tokens(response_json)
     est_usd = (in_tok / 1_000_000.0) * DECISION_INPUT_USD_PER_1M
 
@@ -280,6 +315,7 @@ def parse_decision_response(
         image_framing=image_framing,
         is_mock=is_mock,
         raw_usage=raw_usage,
+        terrain_action=terrain_action,
     )
 
 
@@ -437,7 +473,17 @@ class MockDecisionClient:
             "next_check_in": {"type": "choice", "probabilities": interval_probs},
         }
         if stage >= 3 or vision is not None:
-            answers["terrain_ahead"] = {"type": "noul", "noul": 0.12 if snapshot.agl_ft > 600 else 0.78}
+            is_close = snapshot.agl_ft <= 600
+            answers["terrain_ahead"] = {"type": "noul", "noul": 0.12 if not is_close else 0.78}
+            answers["terrain_action"] = {
+                "type": "choice",
+                "choice": "none" if not is_close else "climb_early",
+                "probabilities": (
+                    {"none": 0.85, "climb_early": 0.15}
+                    if not is_close
+                    else {"climb_early": 0.65, "bank_left": 0.20, "bank_right": 0.15}
+                ),
+            }
 
         in_tok = 220 + (266 if vision is not None else 0)
         fake = {
