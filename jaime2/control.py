@@ -44,8 +44,10 @@ class AxisCommand:
         """Convert normalized command to MSFS SimConnect axis event values (-16383..+16383)."""
         c = self.clamped()
         throttle_axis = int(round((c.throttle * 2.0 - 1.0) * AXIS_MAX_INT))
-        aileron_axis = int(round(c.roll * AXIS_MAX_INT))
-        # In MSFS AXIS_ELEVATOR_SET: negative = pull back (pitch up), positive = push forward (pitch down).
+        # Verified empirically in MSFS 2024 Stage 1 (KLXV):
+        #   AXIS_AILERONS_SET negative = right roll (positive roll cmd).
+        #   AXIS_ELEVATOR_SET negative = pull back / nose up (positive pitch cmd).
+        aileron_axis = int(round(-c.roll * AXIS_MAX_INT))
         elevator_axis = int(round(-c.pitch * AXIS_MAX_INT))
         return {
             "AXIS_THROTTLE_SET": throttle_axis,

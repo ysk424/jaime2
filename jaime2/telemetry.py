@@ -107,7 +107,11 @@ class FlightSnapshot:
             title = title.decode("utf-8", errors="ignore")
         title_str = str(title or "unknown").strip("\x00 ").strip() or "unknown"
 
-        # MSFS body axes: X=pitch rate, Y=yaw rate, Z=roll rate (signs may vary by airframe; logged verbatim)
+        # MSFS SimConnect empirical sign convention (verified in Stage 1 KLXV flight):
+        #   PLANE PITCH DEGREES: negative = nose up  -> negate so + = nose up
+        #   PLANE BANK DEGREES : positive = left wing down -> negate so + = right bank
+        #   ROTATION VELOCITY BODY X (pitch) / Z (roll): match angle signs -> negate
+        #   ROTATION VELOCITY BODY Y (yaw): positive = right turn (keep as-is)
         return cls(
             t_s=float(t_s),
             aircraft=title_str,
@@ -117,12 +121,12 @@ class FlightSnapshot:
             tas_kt=_f("AIRSPEED TRUE"),
             gs_kt=_f("GROUND VELOCITY"),
             vs_fpm=_f("VERTICAL SPEED"),
-            pitch_deg=_f("PLANE PITCH DEGREES"),
-            bank_deg=_f("PLANE BANK DEGREES"),
+            pitch_deg=-_f("PLANE PITCH DEGREES"),
+            bank_deg=-_f("PLANE BANK DEGREES"),
             hdg_mag_deg=_f("PLANE HEADING DEGREES MAGNETIC") % 360.0,
-            pitch_rate_dps=_f("ROTATION VELOCITY BODY X"),
+            pitch_rate_dps=-_f("ROTATION VELOCITY BODY X"),
             yaw_rate_dps=_f("ROTATION VELOCITY BODY Y"),
-            roll_rate_dps=_f("ROTATION VELOCITY BODY Z"),
+            roll_rate_dps=-_f("ROTATION VELOCITY BODY Z"),
             aoa_deg=_f("INCIDENCE ALPHA"),
             g_force=_f("G FORCE", 1.0),
             slip_ball=_f("TURN COORDINATOR BALL"),

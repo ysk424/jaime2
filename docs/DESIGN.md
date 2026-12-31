@@ -231,6 +231,6 @@ Skyhawk / Mustang / Citation を **同じコード・同じ頭脳** で飛ばす
 4. **合格基準**：人間の試験官と同じく、実機で試して機長が判断する（状況により失敗すること自体に価値がある）。
 
 ### 実機テストしながら調整する点
-1. 実際の `gemini-decision-2` 応答を見ながら、`choice` 刻み幅・`next_check_in` 候補・プロンプト圧縮度合いを調整する。
+1. 実際の `gemini-decision-2` 応答（`raw_usage` 含む）を見ながら、`choice` 刻み幅・`next_check_in` 候補・プロンプト圧縮度合いを調整する。
 2. モニター構成に合わせた風防正面トリミング領域（既定 `crop_box=(0.18, 0.12, 0.82, 0.62)`）の実機確認。
-3. MSFS での `AXIS_AILERONS_SET` / `AXIS_ELEVATOR_SET` / `AXIS_THROTTLE_SET` の効き・符号・反応速度の実機確認。
+3. （Stage 1 KLXV で確認済み）`PLANE PITCH DEGREES`（負=上げ）/`PLANE BANK DEGREES`（正=左バンク）/`ROTATION VELOCITY BODY X,Z` および `AXIS_AILERONS_SET`（負=右ロール）/`AXIS_ELEVATOR_SET`（負=機首上げ）の符号を直感表現（上げ＝＋、右＝＋）へ統一。他の機体（Mustang / Citation）でも同様に実測確認する。

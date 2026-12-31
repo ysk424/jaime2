@@ -73,7 +73,7 @@ py -3.13 -m venv .venv
 ./start.ps1 --stage 3 --image-mode adaptive --framing crop
 ```
 
-実行中のコンソール操作：`straight` / `left` / `right` / `climb` / `descend` / `stage <1|2|3>` / `img <off|adaptive|always|crop|full>` / `take` / `release` / `status` / `quit`
+実行中の操作（Enter 不要の即時キー操作）：**`←` 左旋回 / `→` 右旋回 / `↑` 上昇 / `↓` 降下 / `Space` 直進** / `1-3`: Stage / `i`: 画像モード / `f`: `crop`↔`full` / `t`: 委譲 / `r`: 返却 / `s`: 状態 / `q`: 終了
 
 > **合格基準は人間の試験官と同じです。** 自動テストは配線・安全・省エネ・記録の健全性だけを検証します。飛行の上手さは機長が実際に乗って判断します。
 

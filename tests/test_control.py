@@ -20,13 +20,14 @@ def test_simconnect_axis_conversion_and_signs() -> None:
 
     full_pull_right = AxisCommand(throttle=1.0, roll=1.0, pitch=1.0).to_simconnect_events()
     assert full_pull_right["AXIS_THROTTLE_SET"] == AXIS_MAX_INT
-    assert full_pull_right["AXIS_AILERONS_SET"] == AXIS_MAX_INT
-    # Pulling nose up is negative AXIS_ELEVATOR_SET in MSFS.
+    # Verified empirically in MSFS 2024 KLXV Stage 1:
+    #   negative AXIS_AILERONS_SET = right roll, negative AXIS_ELEVATOR_SET = pitch up.
+    assert full_pull_right["AXIS_AILERONS_SET"] == -AXIS_MAX_INT
     assert full_pull_right["AXIS_ELEVATOR_SET"] == -AXIS_MAX_INT
 
     idle_push_left = AxisCommand(throttle=0.0, roll=-1.0, pitch=-1.0).to_simconnect_events()
     assert idle_push_left["AXIS_THROTTLE_SET"] == -AXIS_MAX_INT
-    assert idle_push_left["AXIS_AILERONS_SET"] == -AXIS_MAX_INT
+    assert idle_push_left["AXIS_AILERONS_SET"] == AXIS_MAX_INT
     assert idle_push_left["AXIS_ELEVATOR_SET"] == AXIS_MAX_INT
 
 

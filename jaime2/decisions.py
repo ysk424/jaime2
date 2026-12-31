@@ -96,6 +96,7 @@ class DecisionResult:
     used_image: bool
     image_framing: str | None
     is_mock: bool = False
+    raw_usage: dict[str, Any] | None = None
 
 
 def build_prompt_text(
@@ -191,6 +192,35 @@ def _extract_choice_probs(answer: Any) -> dict[str, float]:
     return {}
 
 
+def _extract_usage_tokens(response_json: dict[str, Any]) -> tuple[int, int, dict[str, Any]]:
+    """Extract input/output token counts across REST schema variants and retain raw usage for inspection."""
+    usage_raw = response_json.get("usageMetadata")
+    if not isinstance(usage_raw, dict):
+        usage_raw = response_json.get("usage")
+    if not isinstance(usage_raw, dict):
+        return 0, 0, {"response_keys": sorted(str(k) for k in response_json.keys())}
+
+    in_tok = 0
+    for key in ("total_input_tokens", "input_tokens", "promptTokenCount", "prompt_token_count", "totalInputTokens"):
+        val = usage_raw.get(key)
+        if val is not None:
+            try:
+                in_tok = int(val)
+                break
+            except (TypeError, ValueError):
+                pass
+    out_tok = 0
+    for key in ("total_output_tokens", "output_tokens", "candidatesTokenCount", "output_token_count", "totalOutputTokens"):
+        val = usage_raw.get(key)
+        if val is not None:
+            try:
+                out_tok = int(val)
+                break
+            except (TypeError, ValueError):
+                pass
+    return in_tok, out_tok, dict(usage_raw)
+
+
 def parse_decision_response(
     response_json: dict[str, Any],
     *,
@@ -228,11 +258,7 @@ def parse_decision_response(
     if isinstance(terrain_ans, dict) and terrain_ans.get("noul") is not None:
         terrain_prob = clamp(float(terrain_ans["noul"]), 0.0, 1.0)
 
-    usage = response_json.get("usageMetadata", {})
-    if not isinstance(usage, dict):
-        usage = {}
-    in_tok = int(usage.get("total_input_tokens", 0) or 0)
-    out_tok = int(usage.get("total_output_tokens", 0) or 0)
+    in_tok, out_tok, raw_usage = _extract_usage_tokens(response_json)
     est_usd = (in_tok / 1_000_000.0) * DECISION_INPUT_USD_PER_1M
 
     return DecisionResult(
@@ -251,6 +277,7 @@ def parse_decision_response(
         used_image=used_image,
         image_framing=image_framing,
         is_mock=is_mock,
+        raw_usage=raw_usage,
     )
 
 

@@ -60,6 +60,22 @@ def test_parse_decision_response_weighted_and_urgent_interval() -> None:
     assert res.estimated_usd == pytest.approx(0.00005)
 
 
+def test_parse_usage_variants() -> None:
+    raw_alt = {
+        "answers": {},
+        "usage": {"input_tokens": 312, "output_tokens": 0},
+    }
+    res = parse_decision_response(raw_alt, current_throttle=0.5, rtt_ms=150.0)
+    assert res.input_tokens == 312
+    assert res.output_tokens == 0
+    assert res.raw_usage == {"input_tokens": 312, "output_tokens": 0}
+
+    raw_missing = {"answers": {}}
+    res2 = parse_decision_response(raw_missing, current_throttle=0.5, rtt_ms=150.0)
+    assert res2.input_tokens == 0
+    assert res2.raw_usage == {"response_keys": ["answers"]}
+
+
 def test_mock_decision_client_adaptive_cadence() -> None:
     client = MockDecisionClient()
     calm = FlightSnapshot(t_s=0.0, ias_kt=98, bank_deg=0.5, pitch_deg=0.2, agl_ft=1500)

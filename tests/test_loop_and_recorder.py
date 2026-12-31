@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from jaime2.app import Jaime2StudentPilot, detect_collision, should_send_image
+from jaime2.app import Jaime2StudentPilot, detect_collision, map_keypress_to_command, should_send_image
 from jaime2.config import RuntimeConfig
 from jaime2.decisions import MockDecisionClient
 from jaime2.sim_io import MockSimIO
@@ -152,3 +152,31 @@ def test_start_delegated_inherits_current_throttle_bumplessly(tmp_path: Path) ->
     # Should stay near 0.72 rather than jumping toward default 0.50.
     assert abs(sim.last_sent.throttle - 0.72) < 0.05
     pilot.recorder.close()
+
+
+def test_arrow_key_mapping_and_simconnect_sign_normalization() -> None:
+    assert map_keypress_to_command("\xe0", "K") == "left"
+    assert map_keypress_to_command("\xe0", "M") == "right"
+    assert map_keypress_to_command("\xe0", "H") == "climb"
+    assert map_keypress_to_command("\xe0", "P") == "descend"
+    assert map_keypress_to_command("\x00", "K") == "left"
+    assert map_keypress_to_command(" ") == "straight"
+    assert map_keypress_to_command("2") == "stage 2"
+    assert map_keypress_to_command("q") == "quit"
+
+    # MSFS raw: negative pitch = nose up, positive bank = left wing down.
+    snap = FlightSnapshot.from_simdata(
+        {
+            "PLANE PITCH DEGREES": -4.2,
+            "PLANE BANK DEGREES": 18.0,
+            "ROTATION VELOCITY BODY X": -2.0,
+            "ROTATION VELOCITY BODY Z": -5.0,
+            "ROTATION VELOCITY BODY Y": -3.1,
+        },
+        t_s=1.0,
+    )
+    assert snap.pitch_deg == 4.2
+    assert snap.bank_deg == -18.0
+    assert snap.pitch_rate_dps == 2.0
+    assert snap.roll_rate_dps == 5.0
+    assert snap.yaw_rate_dps == -3.1

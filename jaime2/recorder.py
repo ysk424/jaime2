@@ -122,5 +122,6 @@ class FlightRecorder:
                 "target_command": decision.target_command.to_dict(),
                 "sent_command": sent_command.to_dict(),
                 "raw_answers": decision.raw_answers,
+                "raw_usage": decision.raw_usage,
             }
         )

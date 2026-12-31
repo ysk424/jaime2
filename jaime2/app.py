@@ -385,7 +385,73 @@ class Jaime2StudentPilot:
         return summary
 
 
+# Extended key second codes returned by Windows msvcrt.getwch() after prefix '\x00' or '\xe0'.
+_WIN_ARROW_TO_COMMAND: dict[str, str] = {
+    "H": "climb",    # Up arrow
+    "P": "descend",  # Down arrow
+    "K": "left",     # Left arrow
+    "M": "right",    # Right arrow
+}
+
+
+def map_keypress_to_command(key: str, ext_key: str | None = None) -> str | None:
+    """Translate a single console keypress (or Windows arrow escape pair) into a JAIME2 command."""
+    if key in ("\x00", "\xe0") and ext_key is not None:
+        return _WIN_ARROW_TO_COMMAND.get(ext_key)
+    if key == " ":
+        return "straight"
+    if key == "\x03":  # Ctrl+C
+        return "quit"
+    low = key.lower()
+    mapping = {
+        "1": "stage 1",
+        "2": "stage 2",
+        "3": "stage 3",
+        "q": "quit",
+        "s": "status",
+        "t": "take",
+        "r": "release",
+        "i": "img_cycle",
+        "f": "framing_cycle",
+    }
+    return mapping.get(low)
+
+
 def _start_stdin_reader(pilot: Jaime2StudentPilot, stop_event: threading.Event) -> threading.Thread:
+    """Use instant single-key arrow control on Windows interactive consoles; fallback to line input."""
+    use_msvcrt = False
+    try:
+        import msvcrt
+
+        use_msvcrt = sys.stdin.isatty()
+    except ImportError:
+        msvcrt = None  # type: ignore[assignment]
+
+    if use_msvcrt and msvcrt is not None:
+        def _key_reader() -> None:
+            while not stop_event.is_set():
+                if not msvcrt.kbhit():
+                    time.sleep(0.03)
+                    continue
+                ch = msvcrt.getwch()
+                ext = msvcrt.getwch() if ch in ("\x00", "\xe0") else None
+                mapped = map_keypress_to_command(ch, ext)
+                if mapped is None:
+                    continue
+                if mapped == "img_cycle":
+                    order = ("off", "adaptive", "always")
+                    nxt = order[(order.index(pilot.config.image_mode) + 1) % len(order)]
+                    pilot.enqueue_console_command(f"img {nxt}")
+                elif mapped == "framing_cycle":
+                    nxt = "full" if pilot.config.vision_framing == "crop" else "crop"
+                    pilot.enqueue_console_command(f"img {nxt}")
+                else:
+                    pilot.enqueue_console_command(mapped)
+
+        th = threading.Thread(target=_key_reader, name="jaime2-keys", daemon=True)
+        th.start()
+        return th
+
     def _reader() -> None:
         while not stop_event.is_set():
             try:
@@ -534,8 +600,8 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"[READY] JAIME2 v0.1 (Student Pilot) | stage={STAGE_LABELS[config.stage]} "
         f"| mission={config.mission!r} | auth={pilot.authority}\n"
-        f"        操作: straight / left / right / climb / descend / stage <1|2|3> / "
-        f"img <off|adaptive|always|crop|full> / take / release / status / quit\n"
+        f"        矢印キー(即時): ←左旋回 / →右旋回 / ↑上昇 / ↓降下 / Space直進\n"
+        f"        その他(即時): 1-3:Stage / i:画像モード / f:crop↔full / t:委譲 / r:返却 / s:状態 / q:終了\n"
         f"        ログ: {recorder.path}"
     )
 
