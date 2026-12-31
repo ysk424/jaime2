@@ -518,7 +518,7 @@ def main(argv: list[str] | None = None) -> int:
             init_btn_mode = hid_monitor.start()
             print(
                 f"[HID] {hid_monitor.product_name} 監視開始 "
-                f"(Btn {config.delegate_button}=委譲 / Btn {config.return_btn}=返却)"
+                f"(Btn {config.delegate_button}=委譲 / Btn {config.return_button}=返却)"
             )
             if init_btn_mode == "jaime2" and not config.start_delegated:
                 print(
