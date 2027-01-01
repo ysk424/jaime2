@@ -130,15 +130,40 @@ SOLO_VOICE_SCRIPTS: dict[str, str] = {
     "captain_return": (
         "You have the flight controls, Captain! Standing by whenever you're ready."
     ),
+    # Lighthearted cockpit banter for cruise gaps (YouTube charm!)
+    "banter_snickers": (
+        "Uh, Captain... weren't you supposed to be on a diet? No Snickers on my flight deck!"
+    ),
+    "banter_coffee": (
+        "How's that coffee treating you, Captain? Keep the lid on—I'm working hard to earn a smooth-landing compliment today!"
+    ),
+    "banter_seat": (
+        "Pretty nice view from the left seat, huh, Captain? And the best part is, my arms don't even get tired holding the yoke!"
+    ),
+    "banter_passengers": (
+        "Just checking on our imaginary passengers in the back, Captain—looks like everyone's still fast asleep. Not bad!"
+    ),
+    "banter_sunscreen": (
+        "Hope you brought sunglasses, Captain. Plenty of desert sun out here—clear skies and zero excuses!"
+    ),
+    "banter_checkride": (
+        "By the way, Captain, if any airline chief pilot is watching this... yes, I totally meant to fly that line!"
+    ),
 }
 
 CRUISE_CHATTER_KEYS: tuple[str, ...] = (
     "nav_cruise_1",
+    "banter_snickers",
     "nav_cruise_2",
+    "banter_coffee",
     "nav_cruise_3",
+    "banter_passengers",
     "nav_cruise_4",
+    "banter_seat",
     "nav_cruise_5",
+    "banter_sunscreen",
     "nav_cruise_6",
+    "banter_checkride",
 )
 
 
@@ -231,7 +256,7 @@ class SoloVoicePlayer:
 class SoloCommentaryDirector:
     """Chooses lively, context-accurate English callouts during the Solo Flight."""
 
-    def __init__(self, player: SoloVoicePlayer, *, chatter_interval_s: float = 18.0) -> None:
+    def __init__(self, player: SoloVoicePlayer, *, chatter_interval_s: float = 14.0) -> None:
         self.player = player
         self.chatter_interval_s = max(8.0, float(chatter_interval_s))
         self._once: set[str] = set()
