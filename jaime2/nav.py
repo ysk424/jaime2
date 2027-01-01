@@ -179,10 +179,11 @@ class LandingGuidance:
     wheel_agl_ft: float  # radar/surface-referenced height above runway surface (~0 at touchdown)
 
     def format_compact(self) -> str:
+        over_rwy = " OVER_RUNWAY_LAND_NOW" if self.along_track_nm >= 0.0 and self.phase not in ("rollout", "stopped") else ""
         return (
             f"LND[{self.phase}] along={self.along_track_nm:+.2f}NM XTRK={self.cross_track_nm:+.2f}NM "
             f"turn={self.intercept_turn_deg:+.1f}deg rwyErr={self.rwy_hdg_err_deg:+.1f}deg "
-            f"gpALT={self.gp_alt_msl_ft:.0f} gpErr={self.gp_error_ft:+.0f}ft wheelAGL={self.wheel_agl_ft:.0f}ft"
+            f"gpALT={self.gp_alt_msl_ft:.0f} gpErr={self.gp_error_ft:+.0f}ft wheelAGL={self.wheel_agl_ft:.0f}ft{over_rwy}"
         )
 
 
@@ -224,11 +225,16 @@ def compute_omal_rwy01_landing_guidance(
     gp_alt = OMAL_RWY01_ELEV_FT + dist_to_aim * GLIDE_SLOPE_FT_PER_NM
     gp_err = alt_msl_ft - gp_alt
 
+    # Once actually past the threshold, treat altitude above the runway surface (wheel_agl) as truth
+    # so the aircraft never floats down the entire 4,000 m runway chasing MSL threshold offsets.
+    if along >= 0.0 and not on_ground:
+        gp_err = wheel_agl
+
     if on_ground and gs_kt < 5.0:
         phase = "stopped"
     elif on_ground:
         phase = "rollout"
-    elif wheel_agl <= 28.0 and along >= -0.4:
+    elif wheel_agl <= 25.0 and along >= -0.35:
         phase = "flare"
     elif along >= -1.2 or wheel_agl <= 350.0:
         phase = "short_final"
