@@ -156,6 +156,7 @@ class Jaime2StudentPilot:
         self._prev_vs_fpm = 0.0
         self._prev_ias_kt = 0.0
         self._last_flap_t = -999.0
+        self._skim_idle_since: float | None = None
 
     @property
     def authority(self) -> AuthorityMode:
@@ -219,8 +220,19 @@ class Jaime2StudentPilot:
                 on_ground=snap.on_ground,
                 gs_kt=snap.gs_kt,
                 agl_ft=snap.agl_ft,
+                alt_agl_minus_cg_ft=snap.alt_agl_minus_cg_ft,
             )
-            return lnd.format_compact(), None, None, lnd
+            ctx = lnd.format_compact()
+            if not snap.on_ground and lnd.along_track_nm >= 0.0 and lnd.wheel_agl_ft <= 8.0 and snap.throttle_pct <= 10.0:
+                if self._skim_idle_since is None:
+                    self._skim_idle_since = snap.t_s
+                skim_s = snap.t_s - self._skim_idle_since
+                ctx += f" IDLE_SKIM={skim_s:.1f}s"
+                if skim_s >= 4.5 and snap.flaps_index > 0:
+                    ctx += " RETRACT_FLAPS_TO_SETTLE!"
+            else:
+                self._skim_idle_since = None
+            return ctx, None, None, lnd
         return None, None, None, None
 
     def _apply_pending_authority(self, snap: FlightSnapshot) -> None:
@@ -282,6 +294,7 @@ class Jaime2StudentPilot:
                     if self.config.stage == 6:
                         self._touchdown_logged = False
                         self._stopped_logged = False
+                        self._skim_idle_since = None
                     self.recorder.record_event("stage", t_s, stage=self.config.stage)
                     self._emit(f"[STAGE] -> {STAGE_LABELS[self.config.stage]}")
             elif low.startswith("img "):
@@ -351,6 +364,7 @@ class Jaime2StudentPilot:
                 on_ground=True,
                 gs_kt=snap.gs_kt,
                 agl_ft=snap.agl_ft,
+                alt_agl_minus_cg_ft=snap.alt_agl_minus_cg_ft,
             )
             self.recorder.record_event(
                 "touchdown",

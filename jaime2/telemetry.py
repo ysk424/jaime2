@@ -17,6 +17,7 @@ UNIVERSAL_SIMVARS: list[dict[str, str]] = [
     {"name": "PLANE LONGITUDE", "units": "degrees"},
     {"name": "PLANE ALTITUDE", "units": "feet"},
     {"name": "PLANE ALT ABOVE GROUND", "units": "feet"},
+    {"name": "PLANE ALT ABOVE GROUND MINUS CG", "units": "feet"},
     {"name": "AIRSPEED INDICATED", "units": "knots"},
     {"name": "AIRSPEED TRUE", "units": "knots"},
     {"name": "GROUND VELOCITY", "units": "knots"},
@@ -72,6 +73,7 @@ class FlightSnapshot:
     lon_deg: float = 0.0
     alt_msl_ft: float = 0.0
     agl_ft: float = 0.0
+    alt_agl_minus_cg_ft: float | None = None
     ias_kt: float = 0.0
     tas_kt: float = 0.0
     gs_kt: float = 0.0
@@ -124,6 +126,14 @@ class FlightSnapshot:
         #   PLANE BANK DEGREES : positive = left wing down -> negate so + = right bank
         #   ROTATION VELOCITY BODY X (pitch) / Z (roll): match angle signs -> negate
         #   ROTATION VELOCITY BODY Y (yaw): positive = right turn (keep as-is)
+        raw_agl_cg = raw.get("PLANE ALT ABOVE GROUND MINUS CG")
+        try:
+            agl_cg_val: float | None = float(raw_agl_cg) if raw_agl_cg is not None else None
+            if agl_cg_val is not None and not math.isfinite(agl_cg_val):
+                agl_cg_val = None
+        except (TypeError, ValueError):
+            agl_cg_val = None
+
         return cls(
             t_s=float(t_s),
             aircraft=title_str,
@@ -131,6 +141,7 @@ class FlightSnapshot:
             lon_deg=_f("PLANE LONGITUDE"),
             alt_msl_ft=_f("PLANE ALTITUDE"),
             agl_ft=_f("PLANE ALT ABOVE GROUND"),
+            alt_agl_minus_cg_ft=agl_cg_val,
             ias_kt=_f("AIRSPEED INDICATED"),
             tas_kt=_f("AIRSPEED TRUE"),
             gs_kt=_f("GROUND VELOCITY"),
@@ -159,6 +170,12 @@ class FlightSnapshot:
             wind_dir_deg=_f("AMBIENT WIND DIRECTION") % 360.0,
             wind_kt=_f("AMBIENT WIND VELOCITY"),
         )
+
+    def wheel_agl_ft(self, fallback_gear_height_ft: float = 4.0) -> float:
+        """Main-wheel height above surface (ft), preferring MSFS PLANE ALT ABOVE GROUND MINUS CG."""
+        if self.alt_agl_minus_cg_ft is not None:
+            return max(0.0, self.alt_agl_minus_cg_ft)
+        return max(0.0, self.agl_ft - fallback_gear_height_ft)
 
     def current_bumpless_command(self) -> AxisCommand:
         """Initial neutral-stick + current-throttle state used when taking control from the Captain."""

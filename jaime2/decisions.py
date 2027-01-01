@@ -137,9 +137,9 @@ BRAKE_CMD_CRITERIA: dict[str, str] = {
     "firm": "Firm wheel braking on runway rollout to slow down decisively and stop.",
 }
 LANDING_PHASE_CRITERIA: dict[str, str] = {
-    "final_approach": "Above ~350 ft wheelAGL; align centerline, 3-deg path, ~65 kt with flaps, sink rate ~-300..-450 fpm.",
-    "short_final": "350 ft down to ~40 ft wheelAGL; keep centerline tight, ~60-64 kt, stabilized sink rate -300..-420 fpm (NEVER dive steeper than -500 fpm with nose down!).",
-    "flare": "Below ~40 ft wheelAGL over runway; 2-step smooth grease landing: first arrest sink rate to -150..-250 fpm while raising nose to +3..+5 deg (40->15 ft), then hold throttle idle and +4..+6 deg pitch for a feather-soft touchdown (-60..-150 fpm).",
+    "final_approach": "Above ~350 ft wheelAGL; align centerline, 3-deg path, ~65 kt with flaps, sink rate ~-300..-420 fpm.",
+    "short_final": "350 ft down to ~25 ft wheelAGL; hold centerline, ~60-64 kt, stabilized -300..-380 fpm with steady power ON (do NOT cut to idle early above 10 ft!).",
+    "flare": "LEVEL-OFF TO 1 FT (forget aggressive flare): 25->4 ft smoothly arrest sink toward VS ~0 fpm with gentle power; at ~1-3 ft (SKIM_1FT) slightly raise nosewheel (+1..+3 deg) and CUT throttle to IDLE to settle on mains. If RETRACT_FLAPS_TO_SETTLE!, choose flaps_cmd='up'.",
     "rollout": "On ground after touchdown; throttle idle, hold runway heading with rudder, apply brakes to decelerate.",
     "stopped": "On ground and nearly stopped (<5 kt); hold throttle idle and brakes.",
 }
@@ -194,11 +194,15 @@ def build_prompt_text(
         )
     elif stage == 6:
         rule_line = (
-            " 4-axis + flaps + brakes landing on OMAL RWY01 (true hdg 007). Goal: airline-smooth greased touchdown (-60 to -150 fpm, centerline, wings level). "
+            " 4-axis + flaps + brakes landing on OMAL RWY01 (true hdg 007). Goal: butter-smooth touchdown (-50..-150 fpm, centerline, wings level). "
             "Slow at IDLE with LEVEL pitch (0..+2 deg) for flap_1->flap_2->flap_3. "
-            "Short final (<350ft wheelAGL): STABILIZED ~60-64kt, VS -300..-420fpm (if VS steeper than -450fpm, raise nose and keep gentle power — NEVER let nose drop below 0 deg or dive at -700..-850fpm!). "
-            "OVER_RUNWAY_LAND_NOW means don't float level forever, NOT dive at idle. "
-            "FLARE (wheelAGL <= 40ft): smoothly arrest sink rate FIRST (40->15ft: raise nose +3..+5deg, ease throttle toward idle), then hold +4..+6deg pitch at idle (do NOT balloon past +7deg) to grease the wheels on at -60..-150fpm. "
+            "Short final (<350ft down to 25ft wheelAGL): stay stabilized ~60-64kt, VS -300..-380fpm with gentle POWER ON (NEVER cut throttle to idle above 10ft!). "
+            "NO big flare! 4-step level-flight landing using exact wheelAGL (0.0ft=wheels on ground): "
+            "(1) Forget flare. "
+            "(2) From ~25ft down to 4ft, transition smoothly to LEVEL FLIGHT (VS->0 fpm) hovering ~1-2ft above the runway while keeping gentle power so airspeed stays ~56-60kt. "
+            "(3) Skimming ~1-3ft (SKIM_1FT), raise the nosewheel slightly (+1..+3 deg pitch, do NOT climb/balloon!). "
+            "(4) At ~1-2ft wheelAGL, CUT throttle to IDLE and hold that slight nose-up level attitude so mains kiss down softly. "
+            "If still airborne after ~4.5s at idle (RETRACT_FLAPS_TO_SETTLE!), set flaps_cmd='up' to shed lift and land! "
             "Rollout (on_gnd=1): throttle idle, RUDDER straight, apply brakes until stopped."
         )
     elif has_image:
@@ -296,16 +300,16 @@ def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, A
             "pitch_cmd": {
                 "type": "choice",
                 "instructions": (
-                    "Choose elevator position: when slowing for flaps hold level (0..+2 deg); on short final keep stabilized -300..-420 fpm (pull up immediately if VS steeper than -450 fpm); "
-                    "in FLARE (wheelAGL <= 40ft) pull decisively if VS < -300 fpm to round out to +3..+6 deg pitch, then HOLD +4..+6 deg for a feather-soft -60..-150 fpm touchdown (stop pulling more if VS > -80 fpm); on ground center."
+                    "Choose elevator position: when slowing for flaps hold level (0..+2 deg); on short final hold stabilized -300..-380 fpm; "
+                    "below 25ft wheelAGL FORGET flare — level off smoothly toward VS 0 fpm at ~1-2ft above runway; at 1-3ft (SKIM_1FT) hold slight nose-up (+1..+3 deg, nosewheel slightly clear, NO ballooning!); on ground center."
                 ),
                 "criteria": PITCH_CRITERIA,
             },
             "throttle_delta": {
                 "type": "choice",
                 "instructions": (
-                    "Choose throttle adjustment: CUT to idle while level to slow for flaps; on short final keep enough power for ~60-64kt and VS -300..-420fpm (do NOT drop to idle above 30ft wheelAGL if VS is already steep!); "
-                    "in flare (wheelAGL <= 30ft) ease smoothly to idle; hold idle in rollout."
+                    "Choose throttle adjustment: CUT to idle while level to slow for flaps; on short final keep steady power for ~60-64kt and VS -300..-380fpm (do NOT drop to idle above 10ft wheelAGL!); "
+                    "keep gentle power while leveling off (25->4ft), then CUT to IDLE at ~1-2ft wheelAGL (SKIM_1FT) and hold idle in rollout."
                 ),
                 "criteria": THROTTLE_CRITERIA,
             },
@@ -322,7 +326,7 @@ def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, A
                     "flap_1": "Set FLAP 1 (#1 / 33%) as first landing notch.",
                     "flap_2": "Set FLAP 2 (#2 / 67%) after FLAP 1 has extended.",
                     "flap_3": "Set FLAP 3 (#3 / 100% full) on short final.",
-                    "up": "Retract flaps completely only for a go-around.",
+                    "up": "Retract flaps completely if floating at idle too long (RETRACT_FLAPS_TO_SETTLE!) or for a go-around.",
                 },
             },
             "landing_phase": {

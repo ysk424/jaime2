@@ -124,3 +124,48 @@ def test_brakes_never_fire_airborne_and_fire_on_ground_rollout(tmp_path) -> None
     assert sim.brake_events == ["firm"]
     assert pilot._touchdown_logged is True
     pilot.recorder.close()
+
+
+def test_wheel_agl_minus_cg_and_skim_idle_flap_retract_hint(tmp_path) -> None:
+    from jaime2.telemetry import FlightSnapshot
+
+    # PLANE ALT ABOVE GROUND MINUS CG takes priority over CG AGL - 4.0 ft fallback.
+    g_skim = compute_omal_rwy01_landing_guidance(
+        lat_deg=OMAL_RWY01_LAT_DEG,
+        lon_deg=OMAL_RWY01_LON_DEG,
+        hdg_true_deg=OMAL_RWY01_TRUE_HDG_DEG,
+        alt_msl_ft=OMAL_RWY01_ELEV_FT,
+        on_ground=False,
+        gs_kt=58.0,
+        agl_ft=8.5,
+        alt_agl_minus_cg_ft=1.2,
+    )
+    assert g_skim.wheel_agl_ft == pytest.approx(1.2)
+    assert g_skim.phase == "flare"
+    txt = g_skim.format_compact()
+    assert "wheelAGL=1.2ft" in txt
+    assert "SKIM_1FT" in txt
+    assert "OVER_RUNWAY_LAND_NOW" not in txt
+
+    # Skimming over runway at idle for >= 4.5s with flaps down triggers RETRACT_FLAPS_TO_SETTLE!
+    cfg = RuntimeConfig(stage=6, log_dir=tmp_path / "logs", memory_dir=tmp_path / "mem", quiet=True)
+    pilot = Jaime2StudentPilot(cfg, sim_io=MockSimIO(), decision_client=MockDecisionClient())
+    base = dict(
+        lat_deg=OMAL_RWY01_LAT_DEG,
+        lon_deg=OMAL_RWY01_LON_DEG,
+        hdg_true_deg=OMAL_RWY01_TRUE_HDG_DEG,
+        alt_msl_ft=OMAL_RWY01_ELEV_FT,
+        agl_ft=5.2,
+        alt_agl_minus_cg_ft=1.2,
+        on_ground=False,
+        gs_kt=55.0,
+        throttle_pct=0.0,
+        flaps_index=3,
+    )
+    ctx0, _, _, _ = pilot._build_stage_context(FlightSnapshot(t_s=10.0, **base))
+    assert "IDLE_SKIM=0.0s" in ctx0
+    assert "RETRACT_FLAPS_TO_SETTLE!" not in ctx0
+    ctx1, _, _, _ = pilot._build_stage_context(FlightSnapshot(t_s=15.0, **base))
+    assert "IDLE_SKIM=5.0s" in ctx1
+    assert "RETRACT_FLAPS_TO_SETTLE!" in ctx1
+    pilot.recorder.close()
