@@ -480,8 +480,16 @@ class Jaime2StudentPilot:
                     should_send_flap = False
                 if should_send_flap:
                     self._last_flap_t = t_s
-                    self.sim_io.set_flaps(decision.flaps_cmd, current_index=snap.flaps_index)
-                    self.recorder.record_event("flaps", t_s, action=decision.flaps_cmd, prev_index=snap.flaps_index, prev_pct=snap.flaps_pct)
+                    flap_info = self.sim_io.set_flaps(decision.flaps_cmd, current_index=snap.flaps_index)
+                    self.recorder.record_event(
+                        "flaps",
+                        t_s,
+                        action=decision.flaps_cmd,
+                        prev_index=snap.flaps_index,
+                        prev_pct=snap.flaps_pct,
+                        **flap_info,
+                    )
+                    self._emit(f"[FLAP] {decision.flaps_cmd} from {snap.flaps_pct:.0f}%(#{snap.flaps_index}) -> {flap_info}")
             self.experience.record_action(snap, sent_cmd)
             self.history.push(snap, sent_cmd)
 

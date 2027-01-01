@@ -15,7 +15,7 @@ from .telemetry import UNIVERSAL_SIMVARS, FlightSnapshot
 class SimIO(Protocol):
     def read_snapshot(self, t_s: float) -> FlightSnapshot | None: ...
     def send_axes(self, cmd: AxisCommand, *, include_rudder: bool = False) -> None: ...
-    def set_flaps(self, action: str, *, current_index: int = 0) -> None: ...
+    def set_flaps(self, action: str, *, current_index: int = 0) -> dict[str, object]: ...
     def apply_brakes(self, level: str) -> None: ...
     def close(self) -> None: ...
 
@@ -36,16 +36,15 @@ class SimConnectIO:
         self._flap_input_event_checked = False
 
     def _get_flap_input_event_hash(self) -> int | None:
-        if self._flap_input_event_checked:
+        if self._flap_input_event_hash is not None:
             return self._flap_input_event_hash
-        self._flap_input_event_checked = True
         try:
             events = self._sc.enumerate_input_events(timeout_seconds=1.5)
             h = events.get("HANDLING_FLAPS")
             if h is not None:
                 self._flap_input_event_hash = int(h)
         except Exception:
-            self._flap_input_event_hash = None
+            return None
         return self._flap_input_event_hash
 
     def read_snapshot(self, t_s: float) -> FlightSnapshot | None:
@@ -59,23 +58,27 @@ class SimConnectIO:
         for event_name, value in events.items():
             self._sc.send_event(event_name, int(value))
 
-    def set_flaps(self, action: str, *, current_index: int = 0) -> None:
+    def set_flaps(self, action: str, *, current_index: int = 0) -> dict[str, object]:
         # Prefer MSFS 2024 Input Event 'HANDLING_FLAPS' when exposed by the aircraft.
         # Verified empirically on MSFS 2024 C172SP: value scale is 0..16384 (not 0..3):
         #   0 -> 0% (#0), 5461 -> 33% (#1), 10923 -> 67% (#2), 16384 -> 100% (#3).
         flap_hash = self._get_flap_input_event_hash()
         if flap_hash is not None:
-            if action == "up":
-                self._sc.set_input_event(flap_hash, 0.0)
-                return
-            if action == "step_down":
-                target_idx = min(3, int(current_index) + 1)
-                self._sc.set_input_event(flap_hash, round(16384.0 * target_idx / 3.0))
-                return
-            if action == "step_up":
-                target_idx = max(0, int(current_index) - 1)
-                self._sc.set_input_event(flap_hash, round(16384.0 * target_idx / 3.0))
-                return
+            try:
+                if action == "up":
+                    val = 0.0
+                elif action == "step_down":
+                    target_idx = min(3, int(current_index) + 1)
+                    val = float(round(16384.0 * target_idx / 3.0))
+                elif action == "step_up":
+                    target_idx = max(0, int(current_index) - 1)
+                    val = float(round(16384.0 * target_idx / 3.0))
+                else:
+                    return {"via": "noop", "action": action}
+                self._sc.set_input_event(flap_hash, val)
+                return {"via": "HANDLING_FLAPS", "value": int(val)}
+            except Exception as exc:
+                return {"via": "HANDLING_FLAPS_ERR", "error": str(exc)}
 
         if action == "up":
             try:
@@ -84,16 +87,18 @@ class SimConnectIO:
                 pass
             self._sc.send_event("FLAPS_UP", 0)
             self._sc.send_event("FLAPS_SET", 0)
-            return
+            return {"via": "FLAPS_UP+SET", "value": 0}
         if action == "step_up":
             self._sc.send_event("FLAPS_DECR", 0)
-            return
+            return {"via": "FLAPS_DECR"}
         if action == "step_down":
             self._sc.send_event("FLAPS_INCR", 0)
-            return
+            return {"via": "FLAPS_INCR"}
         event_name = _FLAP_EVENTS.get(action)
         if event_name is not None:
             self._sc.send_event(event_name, 0)
+            return {"via": event_name}
+        return {"via": "noop", "action": action}
 
     def apply_brakes(self, level: str) -> None:
         """Apply wheel brakes on ground only using standard MSFS BRAKES event pulses."""
@@ -240,17 +245,21 @@ class MockSimIO:
         if self._last_t is None:
             self._last_t = time.monotonic()
 
-    def set_flaps(self, action: str, *, current_index: int = 0) -> None:
+    def set_flaps(self, action: str, *, current_index: int = 0) -> dict[str, object]:
         _ = current_index
         if action == "up":
             self.flaps_index = 0
             self.flap_events.append("up")
+            return {"via": "mock", "target_index": 0}
         elif action == "step_up":
             self.flaps_index = max(0, self.flaps_index - 1)
             self.flap_events.append("step_up")
+            return {"via": "mock", "target_index": self.flaps_index}
         elif action == "step_down":
             self.flaps_index = min(3, self.flaps_index + 1)
             self.flap_events.append("step_down")
+            return {"via": "mock", "target_index": self.flaps_index}
+        return {"via": "mock_noop"}
 
     def apply_brakes(self, level: str) -> None:
         if level in ("light", "firm") and self.on_ground:

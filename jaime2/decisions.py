@@ -193,10 +193,9 @@ def build_prompt_text(
     elif stage == 6:
         rule_line = (
             " 4-axis + flaps + brakes landing on OMAL RWY01 (869ft MSL, true hdg 007). "
-            "To deploy flaps while descending, CUT throttle to IDLE first to decelerate into flap speed (at good speed the aircraft won't drop right away); "
-            "as soon as flaps extend, restore power promptly to keep ~65-70kt and track the 3-deg path. "
-            "Extend flaps progressively (#1/#2 on final, full #3 on short final). "
-            "Flare gently below ~30ft rwyAGL: throttle idle, ease nose up softly without ballooning (target touchdown ~55-62kt). "
+            "To slow down for flaps, CUT throttle to IDLE AND HOLD LEVEL PITCH (0 to +2 deg) — DO NOT pitch nose down while slowing or drag drops and speed won't bleed! "
+            "Once flaps extend (#1/#2/#3), restore power promptly; with flaps deployed you can descend steadily at ~60kt. "
+            "Flare gently below ~30ft rwyAGL: throttle idle, ease nose up softly without ballooning. "
             "Rollout (on_gnd=1): throttle idle, RUDDER for rwyErr near 0, apply brakes until stopped."
         )
     elif has_image:
@@ -293,7 +292,10 @@ def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, A
             },
             "pitch_cmd": {
                 "type": "choice",
-                "instructions": "Choose elevator position: track 3-deg path (gpErr > 0 -> lower nose slightly, gpErr < 0 -> raise nose slightly); below 45ft rwyAGL flare smoothly nose up; on ground center.",
+                "instructions": (
+                    "Choose elevator position: when decelerating at idle throttle to reach flap speed, HOLD LEVEL (0 to +2 deg) — "
+                    "never push nose down to decelerate; once flaps are out, descend steadily (~60kt) on the 3-deg path; below 30ft rwyAGL flare gently; on ground center."
+                ),
                 "criteria": PITCH_CRITERIA,
             },
             "throttle_delta": {
