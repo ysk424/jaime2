@@ -31,12 +31,13 @@ def test_signed_heading_error_wraparound() -> None:
 
 
 def test_stage_a_takeoff_image_policy() -> None:
-    assert should_send_image(
+    # Adaptive Stage 4 stays instruments-only so RTT remains ~200 ms on ground roll and rotation.
+    assert not should_send_image(
         stage=4, image_mode="adaptive", now_t_s=0.3, last_image_t_s=0.0,
         adaptive_interval_s=2.0, last_terrain_prob=None, interrupt_reason=None,
         on_ground=True, agl_ft=0.0,
     )
-    assert should_send_image(
+    assert not should_send_image(
         stage=4, image_mode="adaptive", now_t_s=0.3, last_image_t_s=0.0,
         adaptive_interval_s=2.0, last_terrain_prob=None, interrupt_reason=None,
         on_ground=False, agl_ft=30.0,
@@ -45,6 +46,11 @@ def test_stage_a_takeoff_image_policy() -> None:
         stage=4, image_mode="adaptive", now_t_s=0.5, last_image_t_s=0.0,
         adaptive_interval_s=2.0, last_terrain_prob=None, interrupt_reason=None,
         on_ground=False, agl_ft=120.0,
+    )
+    assert should_send_image(
+        stage=4, image_mode="always", now_t_s=0.5, last_image_t_s=0.0,
+        adaptive_interval_s=2.0, last_terrain_prob=None, interrupt_reason=None,
+        on_ground=True, agl_ft=0.0,
     )
 
 

@@ -69,17 +69,10 @@ def should_send_image(
         return False
     if image_mode == "always":
         return True
-    # Adaptive mode: Stage 1, 2, 5 (telemetry nav), and 6 (final/landing) rely purely on instruments
-    # so RTT stays ~200 ms with zero timeout spikes (Stage 6 images spiked RTT to 1.4-4.8 s and caused bank divergence).
-    if stage in (1, 2, 5, 6):
+    # Adaptive mode: Stage 1, 2, 4 (takeoff), 5 (telemetry nav), and 6 (final/landing) rely purely on instruments
+    # so RTT stays ~200 ms with zero timeout spikes (Gemini image requests spiked to 1.4-4.8 s and caused ground/roll divergence).
+    if stage in (1, 2, 4, 5, 6):
         return False
-    if stage == 4:
-        # Watch runway centerline closely on ground roll and liftoff, then thin out above 50 ft AGL to keep RTT fast.
-        if on_ground or (agl_ft is not None and agl_ft < 50.0):
-            return True
-        if interrupt_reason is not None:
-            return True
-        return (now_t_s - last_image_t_s) >= adaptive_interval_s
     if interrupt_reason is not None:
         return True
     if last_terrain_prob is not None and last_terrain_prob >= 0.45:
