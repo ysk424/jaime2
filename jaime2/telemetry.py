@@ -36,6 +36,8 @@ UNIVERSAL_SIMVARS: list[dict[str, str]] = [
     {"name": "TURB ENG N1:1", "units": "percent"},
     {"name": "ELEVATOR POSITION", "units": "position"},
     {"name": "AILERON POSITION", "units": "position"},
+    {"name": "FLAPS HANDLE INDEX", "units": "number"},
+    {"name": "FLAPS HANDLE PERCENT", "units": "percent"},
     {"name": "AMBIENT WIND DIRECTION", "units": "degrees"},
     {"name": "AMBIENT WIND VELOCITY", "units": "knots"},
 ]
@@ -85,6 +87,8 @@ class FlightSnapshot:
     turb_n1_pct: float = 0.0
     elevator_pos: float = 0.0
     aileron_pos: float = 0.0
+    flaps_index: int = 0
+    flaps_pct: float = 0.0
     wind_dir_deg: float = 0.0
     wind_kt: float = 0.0
 
@@ -138,6 +142,8 @@ class FlightSnapshot:
             turb_n1_pct=_f("TURB ENG N1:1"),
             elevator_pos=_f("ELEVATOR POSITION"),
             aileron_pos=_f("AILERON POSITION"),
+            flaps_index=int(round(_f("FLAPS HANDLE INDEX"))),
+            flaps_pct=_f("FLAPS HANDLE PERCENT"),
             wind_dir_deg=_f("AMBIENT WIND DIRECTION") % 360.0,
             wind_kt=_f("AMBIENT WIND VELOCITY"),
         )
@@ -166,7 +172,8 @@ class FlightSnapshot:
             f"P={self.pitch_deg:+.1f} B={self.bank_deg:+.1f} "
             f"Pr={self.pitch_rate_dps:+.1f} Rr={self.roll_rate_dps:+.1f} "
             f"AoA={self.aoa_deg:+.1f} G={self.g_force:.2f} BALL={self.slip_ball:+.0f} "
-            f"THR={self.throttle_pct:.0f}% {power} W={self.wind_dir_deg:03.0f}/{self.wind_kt:.0f}kt{flags}"
+            f"THR={self.throttle_pct:.0f}% {power} FLP={self.flaps_pct:.0f}%(#{self.flaps_index}) "
+            f"W={self.wind_dir_deg:03.0f}/{self.wind_kt:.0f}kt{flags}"
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -196,6 +203,8 @@ class FlightSnapshot:
             "turb_n1_pct": round(self.turb_n1_pct, 1),
             "elevator_pos": round(self.elevator_pos, 3),
             "aileron_pos": round(self.aileron_pos, 3),
+            "flaps_index": self.flaps_index,
+            "flaps_pct": round(self.flaps_pct, 1),
             "wind_dir_deg": round(self.wind_dir_deg, 0),
             "wind_kt": round(self.wind_kt, 1),
         }

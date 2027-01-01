@@ -15,7 +15,15 @@ from .telemetry import UNIVERSAL_SIMVARS, FlightSnapshot
 class SimIO(Protocol):
     def read_snapshot(self, t_s: float) -> FlightSnapshot | None: ...
     def send_axes(self, cmd: AxisCommand) -> None: ...
+    def set_flaps(self, action: str) -> None: ...
     def close(self) -> None: ...
+
+
+_FLAP_EVENTS: dict[str, str] = {
+    "up": "FLAPS_UP",
+    "step_up": "FLAPS_DECR",
+    "step_down": "FLAPS_INCR",
+}
 
 
 class SimConnectIO:
@@ -34,6 +42,11 @@ class SimConnectIO:
         events = cmd.to_simconnect_events()
         for event_name, value in events.items():
             self._sc.send_event(event_name, int(value))
+
+    def set_flaps(self, action: str) -> None:
+        event_name = _FLAP_EVENTS.get(action)
+        if event_name is not None:
+            self._sc.send_event(event_name, 0)
 
     def close(self) -> None:
         self._sc.Close()
@@ -72,6 +85,8 @@ class MockSimIO:
         self._last_t: float | None = None
         self.sent_count = 0
         self.last_sent: AxisCommand | None = None
+        self.flaps_index = 0
+        self.flap_events: list[str] = []
 
     def _advance(self, t_s: float) -> None:
         if self._last_t is None:
@@ -138,6 +153,8 @@ class MockSimIO:
             turb_n1_pct=0.0,
             elevator_pos=self.pitch_in,
             aileron_pos=self.roll_in,
+            flaps_index=self.flaps_index,
+            flaps_pct=(self.flaps_index / 3.0) * 100.0,
             wind_dir_deg=self.wind_dir_deg,
             wind_kt=self.wind_kt,
         )
@@ -151,6 +168,17 @@ class MockSimIO:
         self.last_sent = c
         if self._last_t is None:
             self._last_t = time.monotonic()
+
+    def set_flaps(self, action: str) -> None:
+        if action == "up":
+            self.flaps_index = 0
+            self.flap_events.append("up")
+        elif action == "step_up":
+            self.flaps_index = max(0, self.flaps_index - 1)
+            self.flap_events.append("step_up")
+        elif action == "step_down":
+            self.flaps_index = min(3, self.flaps_index + 1)
+            self.flap_events.append("step_down")
 
     def close(self) -> None:
         return None

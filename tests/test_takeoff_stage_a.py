@@ -39,18 +39,19 @@ def test_stage_a_takeoff_image_policy() -> None:
     assert should_send_image(
         stage=4, image_mode="adaptive", now_t_s=0.3, last_image_t_s=0.0,
         adaptive_interval_s=2.0, last_terrain_prob=None, interrupt_reason=None,
-        on_ground=False, agl_ft=120.0,
+        on_ground=False, agl_ft=30.0,
     )
     assert not should_send_image(
         stage=4, image_mode="adaptive", now_t_s=0.5, last_image_t_s=0.0,
         adaptive_interval_s=2.0, last_terrain_prob=None, interrupt_reason=None,
-        on_ground=False, agl_ft=600.0,
+        on_ground=False, agl_ft=120.0,
     )
 
 
 def test_stage_a_takeoff_questions_and_reference_capture(tmp_path) -> None:
     qs = build_questions(4)
     assert "takeoff_phase" in qs
+    assert "flaps_cmd" in qs
     assert "terrain_ahead" not in qs
 
     cfg = RuntimeConfig(
@@ -79,4 +80,17 @@ def test_stage_a_takeoff_questions_and_reference_capture(tmp_path) -> None:
     assert pilot._takeoff_rwy_hdg == pytest.approx(152.0)
     assert pilot._takeoff_field_elev_ft == pytest.approx(860.0)
     assert dec.target_command.throttle > 0.05
+    assert sim.flap_events == ["step_down"]
+    assert sim.flaps_index == 1
+
+    # Climb safely -> Decision 2 retracts flaps back to 0.
+    sim.on_ground = False
+    sim.agl_ft = 280.0
+    sim.ias_kt = 78.0
+    pilot._next_decision_t = 0.0
+    _, dec2 = pilot.step_once()
+    assert dec2 is not None
+    assert dec2.flaps_cmd == "up"
+    assert sim.flaps_index == 0
+    assert sim.flap_events == ["step_down", "up"]
     pilot.recorder.close()

@@ -103,6 +103,14 @@ TAKEOFF_INTERVAL_CRITERIA: dict[str, str] = {
 }
 
 
+FLAPS_CMD_CRITERIA: dict[str, str] = {
+    "hold": "Keep current flap setting.",
+    "up": "Retract flaps completely (0%) once safely airborne and accelerating/climbing (e.g., positive climb, IAS>=65-70kt, AGL>=150-300ft).",
+    "step_down": "Extend flaps one notch (e.g., set takeoff flaps #1 before/during slow ground roll if flaps are 0%).",
+    "step_up": "Retract flaps one notch gradually.",
+}
+
+
 @dataclass(frozen=True)
 class DecisionResult:
     target_command: AxisCommand
@@ -119,6 +127,7 @@ class DecisionResult:
     raw_usage: dict[str, Any] | None = None
     terrain_action: str | None = None
     takeoff_phase: str | None = None
+    flaps_cmd: str = "hold"
 
 
 def build_prompt_text(
@@ -136,8 +145,9 @@ def build_prompt_text(
     vision_note = "IMG=fwd_view" if has_image else "IMG=none"
     if stage == 4:
         rule_line = (
-            " 3-axis takeoff (NO rudder/brakes/flaps): advance smoothly to full power, hold runway heading "
-            "via centerline/hdg_err, rotate smoothly ~55-60kt (pull nose up ~6-8deg), climb straight to +1000ft AGL."
+            " 3-axis + flaps takeoff (NO rudder/brakes): advance smoothly to full power, use takeoff flaps (#1) if needed, "
+            "hold runway heading via centerline/hdg_err, rotate smoothly ~55-60kt (pitch ~6-8deg), retract flaps once safely "
+            "airborne and climbing (IAS>=65-70kt, AGL>=150-300ft)."
         )
     elif has_image:
         rule_line = (
@@ -184,6 +194,11 @@ def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, A
                 "type": "choice",
                 "instructions": "Identify the current takeoff phase.",
                 "criteria": TAKEOFF_PHASE_CRITERIA,
+            },
+            "flaps_cmd": {
+                "type": "choice",
+                "instructions": "Choose flap action based on FLP% and takeoff phase (retract once safely climbing).",
+                "criteria": FLAPS_CMD_CRITERIA,
             },
         }
 
@@ -356,6 +371,17 @@ def parse_decision_response(
             if pp:
                 takeoff_phase = max(pp, key=pp.__getitem__)
 
+    flaps_cmd = "hold"
+    flap_ans = answers.get("flaps_cmd")
+    if isinstance(flap_ans, dict):
+        if flap_ans.get("choice") is not None:
+            cand = str(flap_ans["choice"])
+        else:
+            fp = _extract_choice_probs(flap_ans)
+            cand = max(fp, key=fp.__getitem__) if fp else "hold"
+        if cand in ("hold", "up", "step_up", "step_down"):
+            flaps_cmd = cand
+
     in_tok, out_tok, raw_usage = _extract_usage_tokens(response_json)
     est_usd = (in_tok / 1_000_000.0) * DECISION_INPUT_USD_PER_1M
 
@@ -378,6 +404,7 @@ def parse_decision_response(
         raw_usage=raw_usage,
         terrain_action=terrain_action,
         takeoff_phase=takeoff_phase,
+        flaps_cmd=flaps_cmd,
     )
 
 
@@ -490,21 +517,25 @@ class MockDecisionClient:
                 pitch_probs = {"center": 0.90, "slight_pull": 0.10}
                 interval_probs = {"0.3s": 0.90, "1.0s": 0.10}
                 thr_probs = {"add": 0.95, "hold": 0.05}
+                flaps_cmd = "step_down" if snapshot.flaps_index == 0 else "hold"
             elif snapshot.on_ground or snapshot.agl_ft < 50.0:
                 phase = "rotate"
                 pitch_probs = {"pull": 0.70, "slight_pull": 0.30}
                 interval_probs = {"0.3s": 0.90, "1.0s": 0.10}
                 thr_probs = {"add": 0.80, "hold": 0.20}
+                flaps_cmd = "hold"
             elif snapshot.agl_ft < 1000.0:
                 phase = "initial_climb"
                 pitch_probs = {"slight_pull": 0.65, "pull": 0.20, "center": 0.15}
                 interval_probs = {"1.0s": 0.70, "0.3s": 0.20, "2.5s": 0.10}
                 thr_probs = {"hold": 0.85, "add": 0.15}
+                flaps_cmd = "up" if snapshot.flaps_index > 0 and snapshot.agl_ft >= 200.0 and snapshot.ias_kt >= 65.0 else "hold"
             else:
                 phase = "climb_complete"
                 pitch_probs = {"center": 0.80, "slight_pull": 0.20}
                 interval_probs = {"2.5s": 0.65, "4.0s": 0.25, "1.0s": 0.10}
                 thr_probs = {"hold": 0.90, "slight_down": 0.10}
+                flaps_cmd = "up" if snapshot.flaps_index > 0 else "hold"
             roll_probs = {"center": 0.80, "slight_left": 0.10, "slight_right": 0.10}
             fake_to = {
                 "answers": {
@@ -513,6 +544,7 @@ class MockDecisionClient:
                     "throttle_delta": {"type": "choice", "probabilities": thr_probs},
                     "next_check_in": {"type": "choice", "probabilities": interval_probs},
                     "takeoff_phase": {"type": "choice", "choice": phase, "probabilities": {phase: 0.9}},
+                    "flaps_cmd": {"type": "choice", "choice": flaps_cmd, "probabilities": {flaps_cmd: 0.9}},
                 },
                 "usageMetadata": {"total_input_tokens": 250 + (266 if vision else 0), "total_output_tokens": 0},
             }

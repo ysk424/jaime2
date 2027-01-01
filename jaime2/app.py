@@ -71,8 +71,8 @@ def should_send_image(
     if stage < 3:
         return False
     if stage == 4:
-        # Watch runway centerline closely on ground roll and low AGL, then thin out once climbing safely.
-        if on_ground or (agl_ft is not None and agl_ft < 250.0):
+        # Watch runway centerline closely on ground roll and liftoff, then thin out above 50 ft AGL to keep RTT fast.
+        if on_ground or (agl_ft is not None and agl_ft < 50.0):
             return True
         if interrupt_reason is not None:
             return True
@@ -381,6 +381,15 @@ class Jaime2StudentPilot:
 
             sent_cmd = self.limiter.step_toward(decision.target_command, max(dt_step, 0.15))
             self.sim_io.send_axes(sent_cmd)
+            if decision.flaps_cmd != "hold":
+                should_send_flap = True
+                if decision.flaps_cmd in ("up", "step_up") and snap.flaps_index <= 0:
+                    should_send_flap = False
+                elif decision.flaps_cmd == "step_down" and snap.flaps_pct >= 99.0:
+                    should_send_flap = False
+                if should_send_flap:
+                    self.sim_io.set_flaps(decision.flaps_cmd)
+                    self.recorder.record_event("flaps", t_s, action=decision.flaps_cmd, prev_index=snap.flaps_index, prev_pct=snap.flaps_pct)
             self.experience.record_action(snap, sent_cmd)
             self.history.push(snap, sent_cmd)
 
@@ -402,10 +411,11 @@ class Jaime2StudentPilot:
             act_tag = f" ACT={decision.terrain_action}" if decision.terrain_action and decision.terrain_action != "none" else ""
             to_tag = f" PH={decision.takeoff_phase}" if decision.takeoff_phase else ""
             err_tag = f" dH={hdg_err:+.1f}" if hdg_err is not None else ""
+            flp_tag = f" FLP={decision.flaps_cmd}" if decision.flaps_cmd != "hold" else ""
             self._emit(
                 f"[J2] t={t_s:5.1f}s S{self.config.stage} | next={decision.next_check_in_s:.1f}s "
-                f"rtt={decision.rtt_ms:.0f}ms tok={decision.input_tokens}{img_tag}{int_tag}{terr_tag}{act_tag}{to_tag}{err_tag} | "
-                f"{sent_cmd.format_short()} | IAS={snap.ias_kt:.0f} ALT={snap.alt_msl_ft:.0f} B={snap.bank_deg:+.1f}"
+                f"rtt={decision.rtt_ms:.0f}ms tok={decision.input_tokens}{img_tag}{int_tag}{terr_tag}{act_tag}{to_tag}{err_tag}{flp_tag} | "
+                f"{sent_cmd.format_short()} | IAS={snap.ias_kt:.0f} ALT={snap.alt_msl_ft:.0f} B={snap.bank_deg:+.1f} F={snap.flaps_pct:.0f}%"
             )
             return False, decision
 
