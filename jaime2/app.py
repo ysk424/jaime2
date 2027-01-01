@@ -223,7 +223,7 @@ class Jaime2StudentPilot:
                 alt_agl_minus_cg_ft=snap.alt_agl_minus_cg_ft,
             )
             ctx = lnd.format_compact()
-            if not snap.on_ground and lnd.along_track_nm >= 0.0 and lnd.wheel_agl_ft <= 8.0 and snap.throttle_pct <= 10.0:
+            if not snap.on_ground and lnd.along_track_nm >= 0.0 and lnd.wheel_agl_ft <= 15.0 and snap.throttle_pct <= 10.0:
                 if self._skim_idle_since is None:
                     self._skim_idle_since = snap.t_s
                 skim_s = snap.t_s - self._skim_idle_since
@@ -521,7 +521,7 @@ class Jaime2StudentPilot:
                 f" {nav.phase} D={nav.dist_to_thr_nm:.1f}NM turn={nav.heading_error_deg:+.0f} X={nav.cross_track_nm:+.2f} dA={nav.alt_error_ft:+.0f}"
                 if nav is not None
                 else (
-                    f" {lnd.phase} along={lnd.along_track_nm:+.2f} X={lnd.cross_track_nm:+.2f} gp={lnd.gp_error_ft:+.0f} wAGL={lnd.wheel_agl_ft:.0f}"
+                    f" {lnd.phase} along={lnd.along_track_nm:+.2f} X={lnd.cross_track_nm:+.2f} gp={lnd.gp_error_ft:+.0f} wAGL={lnd.wheel_agl_ft:.1f}"
                     if lnd is not None
                     else ""
                 )
@@ -552,7 +552,7 @@ class Jaime2StudentPilot:
                         "gp_alt_msl_ft": round(lnd.gp_alt_msl_ft, 0),
                         "gp_error_ft": round(lnd.gp_error_ft, 0),
                         "rwy_agl_ft": round(lnd.rwy_agl_ft, 0),
-                        "wheel_agl_ft": round(lnd.wheel_agl_ft, 0),
+                        "wheel_agl_ft": round(lnd.wheel_agl_ft, 1),
                     }
                     if lnd is not None
                     else None

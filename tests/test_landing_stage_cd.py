@@ -144,7 +144,7 @@ def test_wheel_agl_minus_cg_and_skim_idle_flap_retract_hint(tmp_path) -> None:
     assert g_skim.phase == "flare"
     txt = g_skim.format_compact()
     assert "wheelAGL=1.2ft" in txt
-    assert "SKIM_1FT" in txt
+    assert "SKIM_IDLE" in txt
     assert "OVER_RUNWAY_LAND_NOW" not in txt
 
     # Skimming over runway at idle for >= 4.5s with flaps down triggers RETRACT_FLAPS_TO_SETTLE!

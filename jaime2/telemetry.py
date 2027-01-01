@@ -213,6 +213,7 @@ class FlightSnapshot:
             "lon_deg": round(self.lon_deg, 6),
             "alt_msl_ft": round(self.alt_msl_ft, 1),
             "agl_ft": round(self.agl_ft, 1),
+            "alt_agl_minus_cg_ft": round(self.alt_agl_minus_cg_ft, 2) if self.alt_agl_minus_cg_ft is not None else None,
             "ias_kt": round(self.ias_kt, 1),
             "tas_kt": round(self.tas_kt, 1),
             "gs_kt": round(self.gs_kt, 1),

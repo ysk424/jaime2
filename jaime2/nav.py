@@ -180,7 +180,7 @@ class LandingGuidance:
 
     def format_compact(self) -> str:
         if self.along_track_nm >= 0.0 and self.phase not in ("rollout", "stopped"):
-            pos_tag = " SKIM_1FT" if self.wheel_agl_ft <= 4.0 else " OVER_RWY"
+            pos_tag = " SKIM_IDLE" if self.wheel_agl_ft <= 12.0 else " OVER_RWY"
         else:
             pos_tag = ""
         return (
