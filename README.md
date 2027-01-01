@@ -71,9 +71,12 @@ py -3.13 -m venv .venv
 
 #    Stage 3: 山を避けて飛ぶ（前方画像・風防トリミング / 間引き）
 ./start.ps1 --stage 3 --image-mode adaptive --framing crop
+
+# 4. 通しソロフライト（OMAK RWY 15 離陸 -> OMAL RWY 01 航法 -> 着陸・完全停止）
+./start.ps1 --solo
 ```
 
-実行中の操作（Enter 不要の即時キー操作）：**`←` 左旋回 / `→` 右旋回 / `↑` 上昇 / `↓` 降下 / `Space` 直進** / `1-3`: Stage / `i`: 画像モード / `f`: `crop`↔`full` / `t`: 委譲 / `r`: 返却 / `s`: 状態 / `q`: 終了
+実行中の操作（Enter 不要の即時キー操作）：**`←` 左旋回 / `→` 右旋回 / `↑` 上昇 / `↓` 降下 / `Space` 直進** / `1-6`: Stage（`4`=離陸 / `5`=航法ゲート / `6`=着陸） / `i`: 画像モード / `f`: `crop`↔`full` / `t`: 委譲 / `r`: 返却 / `s`: 状態 / `q`: 終了
 
 > **合格基準は人間の試験官と同じです。** 自動テストは配線・安全・省エネ・記録の健全性だけを検証します。飛行の上手さは機長が実際に乗って判断します。
 
@@ -92,8 +95,22 @@ Microsoft Flight Simulator 2024 の **KLXV（Leadville・標高約 10,000 ft 超
 
 ## 現在のステータス
 
-**v0.1 スチューデントパイロット：KLXV Stage 1〜3 実機達成**  
-次は別機体（P-51 Mustang / Cessna Citation）での経験転移、さらなる省エネ化、およびソロフライト（戦略・省察層 / 言語統合）へ進みます。
+**Stage E 自律ソロフライト達成！（OMAK RWY 15 → OMAL RWY 01・13 NM）**
+
+| 指標 | 実測値（`jaime2_20270101_134728.jsonl`） |
+|---|---|
+| 離陸 → 航法 → 着陸 → 停止 | MOZA Button `25` を一度入れて **全区間ハンズフリー自動遷移** |
+| 判断回数 / エラー・タイムアウト・衝突 | **585 回 / 0・0・0** |
+| RTT 中央値 | **284 ms**（人間の反射速度レベル） |
+| 接地位置（`along`） | **`+0.153 NM`**（目標エイミングマーカー `+0.150 NM`） |
+| 中心線ズレ（`cross`） | **`-0.004 NM`（24 ft / 約 7.4 m）** |
+| 接地バンク角 / 速度 / 降下率 | **`0.0°` / `57.6 kt` / `-325 fpm`** |
+| 結果としての総 API コスト | **`$0.13135`**（約 13 セント・出力トークン 0） |
+
+- ※初期ルール（3 軸のみ）から、機長許可のもと離着陸に必要な **ラダー（地上滑走・接地付近）・フラップ（`HANDLING_FLAPS`）・地上ホイールブレーキ** を段階的に解禁。引き続き **オートパイロット・G3000 誘導・固定 PID ループなし** で飛行しています。
+- 事前録音した英語コパイロット音声（`tools/generate_solo_voices.py` / `voices/solo/` は Git 非公開）を非ブロッキングで再生可能。
+
+次は別機体（P-51 Mustang / PC-12 / Cessna Citation）での検証・経験転移と、さらなる人間らしさの追求へ進みます。
 
 ## ドキュメント
 
@@ -105,13 +122,18 @@ Microsoft Flight Simulator 2024 の **KLXV（Leadville・標高約 10,000 ft 超
 
 ## English Summary
 
-**JAIME2** is a standalone MIT-licensed humanoid pilot-flying (PF) experiment for **Microsoft Flight Simulator 2024**, powered by the **Gemini Decisions API (`gemini-decision-2`)** with **zero output tokens**, **no fixed-gain PID loops**, and **no G1000/G3000/AP/radar dependencies**.
+**JAIME2** is a standalone MIT-licensed humanoid pilot-flying (PF) experiment for **Microsoft Flight Simulator 2024**, powered by the **Gemini Decisions API (`gemini-decision-2`)** — flying the **joystick, throttle, and rudder like a human pilot** with **zero output tokens**, **no fixed-gain PID loops**, and **no G1000/G3000/AP/radar dependencies**.
 
-- **Strictly 3 axes**: Throttle, Roll (Aileron), and Pitch (Elevator) only.
+- **Human-like flight controls**: Initially strictly 3 axes (Throttle, Roll, Pitch) for KLXV mountain stages; later unlocked Flaps (`HANDLING_FLAPS`), Rudder (ground roll & final touchdown <=80 ft), and ground-only wheel brakes under Captain approval for full solo takeoff & landing.
 - **Captain's authority**: Delegated/returned instantaneously via a physical MOZA MTQ toggle (`Btn 25 = JAIME2`, `Btn 26 = Captain`), with zero terrain-rescue overrides.
-- **Adaptive human-like cadence**: Decision 2 selects its own `next_check_in` (`0.3 s`–`4.0 s`), typically cruising at **~0.5–0.6 Hz** and speeding up when terrain or turbulence demands attention.
-- **Empirical aircraft memory**: Learns delayed input-to-response tendencies per airframe from flight logs.
-- **KLXV high-altitude basin results (C172SP, 10,000–11,317 ft)**: Completed Stage 1 (level flight recovery), Stage 2 (turbulent valley arrow-key turns, **~$0.012** for 3 min), and Stage 3 (multimodal windshield-crop terrain avoidance, **284 s / 0 collisions / ~$0.023**).
+- **Adaptive human-like cadence**: Decision 2 selects its own `next_check_in` (`0.3 s`–`4.0 s`), typically cruising calmly and speeding up to ~3 Hz in critical phases.
+- **Stage E Autonomous Solo Flight (`OMAK RWY 15 → OMAL RWY 01`, ~13 NM)**:
+  - Hands-off auto-transition from takeoff (`Stage A`) → telemetry nav (`Stage B`) → approach, touchdown & full stop (`Stage C/D`).
+  - **585 decisions / 0 errors / 0 timeouts / 0 collisions / 284 ms median RTT**.
+  - **Touchdown**: `+0.153 NM` (aim point `+0.150 NM`), **`24 ft` (`-0.004 NM`) from centerline**, **`0.0°` bank**, `57.6 kt`, `-325 fpm` → full stop.
+  - **Cost (as a side effect of adaptive scanning)**: **`$0.13`** total for the entire solo flight.
+- **KLXV high-altitude basin results (C172SP, 10,000–11,317 ft)**: Completed Stage 1 (level flight recovery), Stage 2 (turbulent valley arrow-key turns), and Stage 3 (multimodal windshield-crop terrain avoidance, **284 s / 0 collisions**).
+- **Pre-recorded English co-pilot commentary**: Optional non-blocking `winsound` playback (`tools/generate_solo_voices.py`, Gemini TTS `Despina`, local Git-ignored `voices/solo/`).
 
 ## ライセンス
 
