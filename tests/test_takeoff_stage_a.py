@@ -68,11 +68,12 @@ def test_stage_a_takeoff_questions_and_reference_capture(tmp_path) -> None:
     sim.on_ground = True
     sim.throttle = 0.05
 
+    now = [0.0]
     pilot = Jaime2StudentPilot(
         cfg,
         sim_io=sim,
         decision_client=MockDecisionClient(),
-        clock_fn=lambda: 0.0,
+        clock_fn=lambda: now[0],
     )
     pilot.request_authority("jaime2", "moza_btn_25")
     _, dec = pilot.step_once()
@@ -85,13 +86,15 @@ def test_stage_a_takeoff_questions_and_reference_capture(tmp_path) -> None:
     assert sim.flaps_index == 1
 
     # Simulate slight right drift on runway -> MockDecisionClient commands left rudder.
+    now[0] = 0.5
     sim.hdg_deg = 156.0
     pilot._next_decision_t = 0.0
     _, dec_drift = pilot.step_once()
     assert dec_drift is not None
     assert dec_drift.target_command.rudder < 0.0
 
-    # Climb safely -> Decision 2 retracts flaps back to 0.
+    # Climb safely (after flap debounce window) -> Decision 2 retracts flaps back to 0.
+    now[0] = 2.0
     sim.on_ground = False
     sim.agl_ft = 280.0
     sim.ias_kt = 78.0

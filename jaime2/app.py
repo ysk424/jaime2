@@ -154,6 +154,7 @@ class Jaime2StudentPilot:
         self._stopped_logged = False
         self._prev_vs_fpm = 0.0
         self._prev_ias_kt = 0.0
+        self._last_flap_t = -999.0
 
     @property
     def authority(self) -> AuthorityMode:
@@ -471,13 +472,14 @@ class Jaime2StudentPilot:
             if self.config.stage == 6 and snap.on_ground and decision.brake_cmd in ("light", "firm"):
                 self.sim_io.apply_brakes(decision.brake_cmd)
                 self.recorder.record_event("brake", t_s, level=decision.brake_cmd, gs_kt=round(snap.gs_kt, 1))
-            if decision.flaps_cmd != "hold":
+            if decision.flaps_cmd != "hold" and (t_s - self._last_flap_t) >= 1.2:
                 should_send_flap = True
                 if decision.flaps_cmd in ("up", "step_up") and snap.flaps_index <= 0:
                     should_send_flap = False
                 elif decision.flaps_cmd == "step_down" and (snap.flaps_pct >= 99.0 or (self.config.stage == 6 and snap.on_ground)):
                     should_send_flap = False
                 if should_send_flap:
+                    self._last_flap_t = t_s
                     self.sim_io.set_flaps(decision.flaps_cmd, current_index=snap.flaps_index)
                     self.recorder.record_event("flaps", t_s, action=decision.flaps_cmd, prev_index=snap.flaps_index, prev_pct=snap.flaps_pct)
             self.experience.record_action(snap, sent_cmd)

@@ -46,7 +46,7 @@ PITCH_CMD_VALUES: dict[str, float] = {
     "pull_hard": 0.40,
 }
 THROTTLE_DELTA_VALUES: dict[str, float] = {
-    "cut": -0.15,
+    "cut": -0.25,
     "slight_down": -0.05,
     "hold": 0.0,
     "slight_up": 0.05,
@@ -193,8 +193,9 @@ def build_prompt_text(
     elif stage == 6:
         rule_line = (
             " 4-axis + flaps + brakes landing on OMAL RWY01 (869ft MSL, true hdg 007). "
-            "Use FLAPS progressively (step_down to #1/#2 on final, full #3 on short final) so approach settles at ~65-70kt. "
-            "Follow turn/XTRK to centerline, track gpErr (+ high -> lower nose/less power, - low -> add power). "
+            "To deploy flaps while descending, CUT throttle to IDLE first to decelerate into flap speed (at good speed the aircraft won't drop right away); "
+            "as soon as flaps extend, restore power promptly to keep ~65-70kt and track the 3-deg path. "
+            "Extend flaps progressively (#1/#2 on final, full #3 on short final). "
             "Flare gently below ~30ft rwyAGL: throttle idle, ease nose up softly without ballooning (target touchdown ~55-62kt). "
             "Rollout (on_gnd=1): throttle idle, RUDDER for rwyErr near 0, apply brakes until stopped."
         )
@@ -297,7 +298,10 @@ def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, A
             },
             "throttle_delta": {
                 "type": "choice",
-                "instructions": "Choose throttle adjustment: steady ~65-75kt on final, reduce to idle in flare and rollout.",
+                "instructions": (
+                    "Choose throttle adjustment: if descending too fast to extend flaps, CUT to idle first to bleed speed; "
+                    "once flaps are out, restore power promptly for steady ~65-70kt; reduce to idle in flare and rollout."
+                ),
                 "criteria": THROTTLE_CRITERIA,
             },
             "brake_cmd": {

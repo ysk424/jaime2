@@ -32,6 +32,21 @@ class SimConnectIO:
 
     def __init__(self, *, dll_path: str | None = None, name: str = "JAIME2_StudentPilot") -> None:
         self._sc = SimConnect(name=name, dll_path=dll_path, verbose=False)
+        self._flap_input_event_hash: int | None = None
+        self._flap_input_event_checked = False
+
+    def _get_flap_input_event_hash(self) -> int | None:
+        if self._flap_input_event_checked:
+            return self._flap_input_event_hash
+        self._flap_input_event_checked = True
+        try:
+            events = self._sc.enumerate_input_events(timeout_seconds=1.5)
+            h = events.get("HANDLING_FLAPS")
+            if h is not None:
+                self._flap_input_event_hash = int(h)
+        except Exception:
+            self._flap_input_event_hash = None
+        return self._flap_input_event_hash
 
     def read_snapshot(self, t_s: float) -> FlightSnapshot | None:
         raw = self._sc.get_simdata(UNIVERSAL_SIMVARS, timeout_seconds=0.8)
@@ -45,7 +60,19 @@ class SimConnectIO:
             self._sc.send_event(event_name, int(value))
 
     def set_flaps(self, action: str, *, current_index: int = 0) -> None:
-        # MSFS 2024 C172 ignores FLAPS_UP in some configurations; combine idempotent handle write + events.
+        # Prefer MSFS 2024 Input Event 'HANDLING_FLAPS' when exposed by the aircraft (verified on C172SP).
+        flap_hash = self._get_flap_input_event_hash()
+        if flap_hash is not None:
+            if action == "up":
+                self._sc.set_input_event(flap_hash, 0.0)
+                return
+            if action == "step_down":
+                self._sc.set_input_event(flap_hash, float(min(3, int(current_index) + 1)))
+                return
+            if action == "step_up":
+                self._sc.set_input_event(flap_hash, float(max(0, int(current_index) - 1)))
+                return
+
         if action == "up":
             try:
                 self._sc.set_simdatum("FLAPS HANDLE INDEX", 0, "number")

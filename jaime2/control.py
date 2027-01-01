@@ -116,7 +116,7 @@ class AxisSlewLimiter:
     def __init__(
         self,
         *,
-        throttle_rate_per_s: float = 0.35,
+        throttle_rate_per_s: float = 0.45,
         roll_rate_per_s: float = 0.80,
         pitch_rate_per_s: float = 0.65,
         rudder_rate_per_s: float = 0.90,
