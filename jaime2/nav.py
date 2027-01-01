@@ -228,7 +228,7 @@ def compute_omal_rwy01_landing_guidance(
         phase = "stopped"
     elif on_ground:
         phase = "rollout"
-    elif wheel_agl <= 40.0 and along >= -0.4:
+    elif wheel_agl <= 28.0 and along >= -0.4:
         phase = "flare"
     elif along >= -1.2 or wheel_agl <= 350.0:
         phase = "short_final"

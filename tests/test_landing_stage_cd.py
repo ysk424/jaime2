@@ -62,7 +62,7 @@ def test_landing_guidance_phases_and_flare() -> None:
     lat_short, lon_short = offset_latlon_nm(OMAL_RWY01_LAT_DEG, OMAL_RWY01_LON_DEG, opp, 0.2)
     g_flare = compute_omal_rwy01_landing_guidance(
         lat_deg=lat_short, lon_deg=lon_short, hdg_true_deg=OMAL_RWY01_TRUE_HDG_DEG,
-        alt_msl_ft=OMAL_RWY01_ELEV_FT + 30.0, on_ground=False, gs_kt=62.0,
+        alt_msl_ft=OMAL_RWY01_ELEV_FT + 25.0, on_ground=False, gs_kt=62.0,
     )
     assert g_flare.phase == "flare"
 

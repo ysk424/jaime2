@@ -42,8 +42,8 @@ PITCH_CMD_VALUES: dict[str, float] = {
     "slight_push": -0.06,
     "center": 0.0,
     "slight_pull": 0.06,
-    "pull": 0.18,
-    "pull_hard": 0.40,
+    "pull": 0.24,
+    "pull_hard": 0.48,
 }
 THROTTLE_DELTA_VALUES: dict[str, float] = {
     "cut": -0.25,
@@ -137,9 +137,9 @@ BRAKE_CMD_CRITERIA: dict[str, str] = {
     "firm": "Firm wheel braking on runway rollout to slow down decisively and stop.",
 }
 LANDING_PHASE_CRITERIA: dict[str, str] = {
-    "final_approach": "On approach above ~350 ft AGL; line up with centerline, follow 3-deg glide path, steady ~70-80 kt.",
-    "short_final": "Below ~350 ft AGL down to ~45 ft AGL; keep centerline tight, steady descent toward threshold.",
-    "flare": "Below ~45 ft AGL near runway; reduce throttle to idle, smoothly pitch up to arrest sink rate for soft touchdown.",
+    "final_approach": "On approach above ~350 ft wheelAGL; line up with centerline, follow 3-deg glide path, ~65 kt with flaps.",
+    "short_final": "Below ~350 ft down to ~28 ft wheelAGL; keep centerline tight, hold ~62-65 kt with power (do NOT cut to idle too early).",
+    "flare": "Below ~28 ft wheelAGL near runway; smoothly ease throttle to idle and pull firmly (+5 to +8 deg pitch) to generate flare lift and arrest sink rate before touching down around 54-58 kt.",
     "rollout": "On ground after touchdown; throttle idle, hold runway heading with rudder, apply brakes to decelerate.",
     "stopped": "On ground and nearly stopped (<5 kt); hold throttle idle and brakes.",
 }
@@ -197,8 +197,8 @@ def build_prompt_text(
             " 4-axis + flaps + brakes landing on OMAL RWY01 (true hdg 007). "
             "Use wheelAGL (height of tires above actual runway surface, 0ft=touchdown) for flare timing! "
             "To slow down for flaps, CUT throttle to IDLE AND HOLD LEVEL PITCH (0 to +2 deg). "
-            "Deploy flap_1 -> flap_2 -> flap_3 steadily (~60kt approach on 3-deg path). "
-            "FLARE (wheelAGL <= 35ft): throttle to IDLE and HOLD FIRM nose-up pull (+5 to +8 deg pitch) to arrest sink rate from -500fpm down to -100..-200fpm BEFORE wheels touch — do NOT relax pitch back to neutral early! "
+            "Deploy flap_1 -> flap_2 -> flap_3 steadily; with full flaps hold ~62-65kt on short final (do NOT cut to idle above 28ft wheelAGL or IAS drops near 50kt and loses flare lift!). "
+            "FLARE (wheelAGL <= 28ft): ease throttle to IDLE and pull FIRMLY (+5 to +8 deg pitch) while airspeed is still ~55-60kt so wings lift and sink rate drops to -100..-200fpm before touchdown. "
             "Rollout (on_gnd=1): throttle idle, RUDDER for rwyErr near 0, apply brakes until stopped."
         )
     elif has_image:
@@ -296,16 +296,16 @@ def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, A
             "pitch_cmd": {
                 "type": "choice",
                 "instructions": (
-                    "Choose elevator position: when slowing at idle for flaps hold level (0 to +2 deg); with flaps out descend steadily (~60kt); "
-                    "in FLARE (wheelAGL <= 35ft) pull firmly and HOLD nose up (+5 to +8 deg) until sink rate softens to -100..-200fpm — do NOT release pitch early or touchdown will be hard; on ground center."
+                    "Choose elevator position: when slowing at idle for flaps hold level (0 to +2 deg); with flaps out descend steadily (~62-65kt on short final); "
+                    "in FLARE (wheelAGL <= 28ft) pull firmly (pull/pull_hard) to hold +5 to +8 deg pitch while energy remains so sink rate softens to -100..-200fpm; on ground center."
                 ),
                 "criteria": PITCH_CRITERIA,
             },
             "throttle_delta": {
                 "type": "choice",
                 "instructions": (
-                    "Choose throttle adjustment: if descending too fast to extend flaps, CUT to idle first to bleed speed; "
-                    "once flaps are out, restore power promptly for steady ~65-70kt; reduce to idle in flare and rollout."
+                    "Choose throttle adjustment: if descending too fast to extend flaps, CUT to idle first while level; "
+                    "with flaps out keep ~62-65kt on short final (do NOT cut completely to idle until wheelAGL <= 28ft so flare still has lift); reduce to idle in flare and rollout."
                 ),
                 "criteria": THROTTLE_CRITERIA,
             },
