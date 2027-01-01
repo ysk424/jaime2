@@ -545,7 +545,7 @@ class Jaime2StudentPilot:
                     {
                         "phase": lnd.phase,
                         "along_track_nm": round(lnd.along_track_nm, 2),
-                        "cross_track_nm": round(lnd.cross_track_nm, 2),
+                        "cross_track_nm": round(lnd.cross_track_nm, 3),
                         "dist_to_thr_nm": round(lnd.dist_to_thr_nm, 2),
                         "intercept_turn_deg": round(lnd.intercept_turn_deg, 1),
                         "rwy_hdg_err_deg": round(lnd.rwy_hdg_err_deg, 1),

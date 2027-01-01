@@ -138,8 +138,8 @@ BRAKE_CMD_CRITERIA: dict[str, str] = {
 }
 LANDING_PHASE_CRITERIA: dict[str, str] = {
     "final_approach": "Above ~350 ft wheelAGL; align centerline, 3-deg path, ~65 kt with flaps, sink rate ~-300..-420 fpm.",
-    "short_final": "350 ft down to ~25 ft wheelAGL; hold centerline, ~60-64 kt, stabilized -300..-380 fpm with steady power ON (do NOT cut to idle above 15 ft!).",
-    "flare": "LEVEL ATTITUDE HOLD (priority #1!): 25->12 ft smoothly raise nose to +2..+4 deg to level out (VS -> -100..0 fpm). Once <= ~12 ft over runway (SKIM_IDLE), CUT throttle to IDLE and simply HOLD +2..+4 deg pitch until mains touch softly — do NOT push nose down or chase exact 1 ft! If RETRACT_FLAPS_TO_SETTLE!, choose flaps_cmd='up'.",
+    "short_final": "350 ft down to ~15 ft wheelAGL; hold centerline, ~60-64 kt, steady VS -300..-400 fpm with CALM steady power (NO 0%<->95% pumping!). NEVER push nose below +1 deg when VS briefly flattens — just trim slightly down and let it settle.",
+    "flare": "ATTITUDE HOLD (priority #1!): once <= ~12-15 ft over runway (SKIM_IDLE), CUT throttle to IDLE and simply HOLD +2..+4 deg pitch calmly until mains kiss down — NEVER add power back! If RETRACT_FLAPS_TO_SETTLE!, choose flaps_cmd='up'.",
     "rollout": "On ground after touchdown; throttle idle, hold runway heading with rudder, apply brakes to decelerate.",
     "stopped": "On ground and nearly stopped (<5 kt); hold throttle idle and brakes.",
 }
@@ -196,12 +196,13 @@ def build_prompt_text(
         rule_line = (
             " 4-axis + flaps + brakes landing on OMAL RWY01 (true hdg 007, half-width ~74ft). Goal: CENTERLINE (|XTRK|<40ft!) + butter touchdown (-50..-130 fpm, wings level). "
             "Slow at IDLE with LEVEL pitch (0..+2 deg) for flap_1->flap_2->flap_3. "
-            "Short final (<350ft down to 25ft wheelAGL): stay DEAD ON centerline (follow turn= gently toward 0ft XTRK!), ~60-64kt, steady VS -300..-380fpm — NO hovering or power-pumping hesitation! "
-            "COMMITTED LANDING (with >=60kt and nosewheel slightly up +2..+4 deg, neither climbing nor diving, it will NOT slam!): "
-            "(1) 25->12ft: settle smoothly to nosewheel-slightly-up level attitude (+2..+4 deg pitch). "
-            "(2) <=12ft wheelAGL (SKIM_IDLE): CUT throttle ALL THE WAY TO IDLE and COMMIT — NEVER add power back to chase exact height! "
-            "(3) HOLD +2..+4 deg pitch calmly until mains touch softly (accept a slightly firm touchdown over floating off the runway!). "
-            "If still airborne after ~4.5s at idle (RETRACT_FLAPS_TO_SETTLE!), set flaps_cmd='up' to shed lift and land! "
+            "Short final (<350ft down to 15ft wheelAGL): stay DEAD ON centerline (follow turn= gently toward 0ft XTRK!), ~60-64kt, steady VS -300..-400fpm. "
+            "ANTI-OSCILLATION (CRITICAL!): "
+            "(A) Keep CALM, steady power (~40-65% with full flaps) — NEVER surge throttle to 80-95% or chop it below 25% above 15ft! Big power swings create lift spikes and cause the next -600fpm drop. "
+            "(B) If VS briefly slows to -50..-180fpm above 15ft, DO NOT push nose below +1 deg — hold +1..+3 deg pitch and use only gentle slight_down power so you settle smoothly! "
+            "COMMITTED LANDING (<=12-15ft wheelAGL, SKIM_IDLE): "
+            "CUT throttle straight to IDLE, NEVER add power back, and focus 100% on HOLDING +2..+4 deg pitch calmly until mains touch softly! "
+            "If still airborne after ~4.5s at idle (RETRACT_FLAPS_TO_SETTLE!), set flaps_cmd='up'. "
             "Rollout (on_gnd=1): throttle idle, RUDDER straight, apply brakes until stopped."
         )
     elif has_image:
@@ -299,16 +300,17 @@ def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, A
             "pitch_cmd": {
                 "type": "choice",
                 "instructions": (
-                    "Choose elevator position: when slowing for flaps hold level (0..+2 deg); on short final hold stabilized -300..-380 fpm; "
-                    "below 25ft wheelAGL PRIORITY #1 IS ATTITUDE HOLD: gently hold nosewheel slightly up (+2..+4 deg pitch, wings level). Do NOT push nose down if slightly high at +3..+4 deg — just hold it calmly (stop pulling past +5 deg); on ground center."
+                    "Choose elevator position: when slowing for flaps hold level (0..+2 deg); on short final hold +1..+3 deg pitch for steady -300..-400 fpm "
+                    "(if VS briefly flattens to -50..-180 fpm, do NOT push nose below +1 deg — just use 'center'!); "
+                    "below 15ft wheelAGL (SKIM_IDLE) PRIORITY #1 IS ATTITUDE HOLD: calmly hold +2..+4 deg pitch (stop pulling past +5 deg); on ground center."
                 ),
                 "criteria": PITCH_CRITERIA,
             },
             "throttle_delta": {
                 "type": "choice",
                 "instructions": (
-                    "Choose throttle adjustment: CUT to idle while level to slow for flaps; on short final keep steady power for ~60-64kt and VS -300..-380fpm (no pumping/hesitating!); "
-                    "once near the runway (<=12ft wheelAGL, SKIM_IDLE) CUT straight to IDLE and COMMIT — do NOT add power back! Hold idle in rollout."
+                    "Choose throttle adjustment: CUT to idle while level to slow for flaps; on short final (>15ft) make only TINY adjustments ('hold'/'slight_up'/'slight_down') to keep calm ~40-65% power — NEVER use 'add' to 80-95% or chop below 25%! "
+                    "Once <=12-15ft wheelAGL (SKIM_IDLE), CUT straight to IDLE and COMMIT — NEVER add power back! Hold idle in rollout."
                 ),
                 "criteria": THROTTLE_CRITERIA,
             },
