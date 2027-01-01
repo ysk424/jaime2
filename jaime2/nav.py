@@ -139,7 +139,9 @@ def compute_omal_rwy01_guidance(
             OMAL_RWY01_LAT_DEG, OMAL_RWY01_LON_DEG, inbound_opp, aim_back_nm
         )
         tgt_brg = initial_bearing_deg(lat_deg, lon_deg, aim_lat, aim_lon)
-        tgt_alt = OMAL_RWY01_ELEV_FT + max(0.5, abs(along)) * GLIDE_SLOPE_FT_PER_NM
+        # Hold gate altitude while still outside gate_dist_nm so transitioning into align_final never jumps tgtALT upward.
+        glide_alt = OMAL_RWY01_ELEV_FT + max(0.5, abs(along)) * GLIDE_SLOPE_FT_PER_NM
+        tgt_alt = min(gate_alt_ft, glide_alt) if along < -gate_dist_nm else glide_alt
     else:
         phase = "enroute_to_gate"
         tgt_brg = initial_bearing_deg(lat_deg, lon_deg, gate_lat, gate_lon)

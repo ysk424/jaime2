@@ -59,6 +59,7 @@ class ExperienceMemory:
         self.max_samples = max(50, int(max_samples))
         self.horizons_s = tuple(sorted(float(h) for h in horizons_s))
         self.samples: list[ExperienceSample] = []
+        self.pilot_notes: list[str] = []
         self._pending: list[_PendingObservation] = []
 
     def load(self) -> int:
@@ -78,6 +79,9 @@ class ExperienceMemory:
             except TypeError:
                 continue
         self.samples = loaded[-self.max_samples :]
+        notes_raw = raw.get("pilot_notes", []) if isinstance(raw, dict) else []
+        if isinstance(notes_raw, list):
+            self.pilot_notes = [str(n).strip() for n in notes_raw if str(n).strip()]
         return len(self.samples)
 
     def save(self) -> None:
@@ -86,6 +90,7 @@ class ExperienceMemory:
             "aircraft": self.aircraft_title,
             "aircraft_id": self.aircraft_id,
             "sample_count": len(self.samples),
+            "pilot_notes": self.pilot_notes,
             "samples": [asdict(s) for s in self.samples[-self.max_samples :]],
         }
         tmp = self.path.with_suffix(".tmp")
@@ -96,12 +101,13 @@ class ExperienceMemory:
         new_id = normalize_aircraft_id(aircraft_title)
         if new_id == self.aircraft_id:
             return
-        if self.samples:
+        if self.samples or self.pilot_notes:
             self.save()
         self.aircraft_title = aircraft_title or "unknown"
         self.aircraft_id = new_id
         self.path = self.memory_dir / f"{self.aircraft_id}.json"
         self.samples = []
+        self.pilot_notes = []
         self._pending = []
         self.load()
 
@@ -159,9 +165,14 @@ class ExperienceMemory:
         return new_samples
 
     def summarize_for_prompt(self, snapshot: FlightSnapshot, *, ias_window_kt: float = 25.0) -> str:
-        """Return a very short empirical summary of how this aircraft reacted near the current IAS."""
+        """Return a very short empirical summary plus any aircraft-specific instructor notes."""
+        note_line = (
+            "\nNOTE: " + " | ".join(self.pilot_notes[:3])
+            if self.pilot_notes
+            else ""
+        )
         if not self.samples:
-            return "EXP: first flight (no prior response memory yet)"
+            return f"EXP: first flight (no prior response memory yet){note_line}"
 
         nearby = [s for s in self.samples if abs(s.ias_kt - snapshot.ias_kt) <= ias_window_kt]
         pool = nearby if len(nearby) >= 5 else self.samples
@@ -182,8 +193,8 @@ class ExperienceMemory:
             parts.append(f"thr+10%->dVS{ratio * 10.0:+.0f}fpm/3s")
 
         if len(parts) == 1:
-            return f"EXP(n={len(pool)}): collecting response samples"
-        return " ".join(parts)
+            return f"EXP(n={len(pool)}): collecting response samples{note_line}"
+        return " ".join(parts) + note_line
 
 
 def _median(values: list[float]) -> float:

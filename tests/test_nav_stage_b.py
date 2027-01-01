@@ -64,6 +64,17 @@ def test_omal_rwy01_geometry_and_gate_ready() -> None:
     assert nav_far.gate_ready is False
     assert nav_far.dist_to_gate_nm > 8.0
 
+    # Entering align_final at 5.8 NM out must NOT jump target altitude above gate_alt_ft (2141 ft).
+    lat_58, lon_58 = offset_latlon_nm(OMAL_RWY01_LAT_DEG, OMAL_RWY01_LON_DEG, opp, 5.8)
+    nav_align = compute_omal_rwy01_guidance(
+        lat_deg=lat_58,
+        lon_deg=lon_58,
+        hdg_true_deg=OMAL_RWY01_TRUE_HDG_DEG,
+        alt_msl_ft=2140.0,
+    )
+    assert nav_align.phase == "align_final"
+    assert nav_align.target_alt_msl_ft == pytest.approx(OMAL_RWY01_ELEV_FT + 4.0 * 318.0, abs=1.0)
+
 
 def test_stage_b_pilot_step_records_nav_without_rudder(tmp_path) -> None:
     cfg = RuntimeConfig(

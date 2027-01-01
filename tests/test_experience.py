@@ -22,10 +22,14 @@ def test_experience_memory_records_delayed_response_and_persists(tmp_path: Path)
     assert "pitch+0.1->dP" in summary
     assert "thr+10%->dVS" in summary
 
+    mem.pilot_notes = ["Keep >=2400 RPM in level flight for stability."]
     mem.save()
     reloaded = ExperienceMemory("Cessna Skyhawk 172SP", tmp_path)
     assert reloaded.load() == 3
+    assert "2400 RPM" in reloaded.summarize_for_prompt(s0)
 
     reloaded.switch_aircraft("P-51D Mustang")
     assert reloaded.aircraft_id == "p_51d_mustang"
     assert len(reloaded.samples) == 0
+    assert reloaded.pilot_notes == []
+    assert "2400 RPM" not in reloaded.summarize_for_prompt(s0)
