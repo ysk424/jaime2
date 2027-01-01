@@ -55,19 +55,11 @@ class SimConnectIO:
             self._sc.send_event("FLAPS_SET", 0)
             return
         if action == "step_up":
-            target = max(0, int(current_index) - 1)
-            try:
-                self._sc.set_simdatum("FLAPS HANDLE INDEX", target, "number")
-                return
-            except Exception:
-                pass
-        elif action == "step_down":
-            target = int(current_index) + 1
-            try:
-                self._sc.set_simdatum("FLAPS HANDLE INDEX", target, "number")
-                return
-            except Exception:
-                pass
+            self._sc.send_event("FLAPS_DECR", 0)
+            return
+        if action == "step_down":
+            self._sc.send_event("FLAPS_INCR", 0)
+            return
         event_name = _FLAP_EVENTS.get(action)
         if event_name is not None:
             self._sc.send_event(event_name, 0)

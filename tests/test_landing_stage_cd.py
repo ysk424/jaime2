@@ -76,6 +76,7 @@ def test_landing_guidance_phases_and_flare() -> None:
 def test_brakes_never_fire_airborne_and_fire_on_ground_rollout(tmp_path) -> None:
     qs = build_questions(6)
     assert "brake_cmd" in qs
+    assert "flaps_cmd" in qs
     assert "landing_phase" in qs
     assert "rudder_cmd" in qs
 
@@ -97,10 +98,12 @@ def test_brakes_never_fire_airborne_and_fire_on_ground_rollout(tmp_path) -> None
     )
     pilot = Jaime2StudentPilot(cfg, sim_io=sim, decision_client=MockDecisionClient(), clock_fn=lambda: now[0])
 
-    # Airborne -> brakes MUST NOT fire.
+    # Airborne -> brakes MUST NOT fire, flaps extend on final approach.
     _, dec_air = pilot.step_once()
     assert dec_air is not None
     assert sim.brake_events == []
+    assert sim.flap_events == ["step_down"]
+    assert sim.flaps_index == 1
 
     # Touchdown -> logs touchdown and applies brakes on ground rollout.
     sim.on_ground = True

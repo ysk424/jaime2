@@ -193,9 +193,10 @@ def build_prompt_text(
     elif stage == 6:
         rule_line = (
             " 4-axis + flaps + brakes landing on OMAL RWY01 (869ft MSL, true hdg 007). "
-            "Final approach: follow turn/XTRK to centerline, manage gpErr (+ high -> descend more, - low -> add power/less descent), ~65-75kt. "
-            "Flare (<45ft rwyAGL): throttle to idle, gently pull nose up to soften touchdown. "
-            "Rollout (on_gnd=1): throttle idle, RUDDER to keep rwyErr near 0 (+ right drift/heading left -> RIGHT rudder), apply brakes until stopped."
+            "Use FLAPS progressively (step_down to #1/#2 on final, full #3 on short final) so approach settles at ~65-70kt. "
+            "Follow turn/XTRK to centerline, track gpErr (+ high -> lower nose/less power, - low -> add power). "
+            "Flare gently below ~30ft rwyAGL: throttle idle, ease nose up softly without ballooning (target touchdown ~55-62kt). "
+            "Rollout (on_gnd=1): throttle idle, RUDDER for rwyErr near 0, apply brakes until stopped."
         )
     elif has_image:
         rule_line = (
@@ -303,6 +304,16 @@ def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, A
                 "type": "choice",
                 "instructions": "Choose wheel brake level (MUST be 'none' while airborne; light/firm on ground after touchdown to stop).",
                 "criteria": BRAKE_CMD_CRITERIA,
+            },
+            "flaps_cmd": {
+                "type": "choice",
+                "instructions": "Choose flap setting for landing: extend step_down gradually (#1/#2 on final, full #3 on short final) so speed slows toward ~65-70kt; hold once extended or on ground.",
+                "criteria": {
+                    "hold": "Keep current flap setting (already enough flaps for this phase or on ground).",
+                    "step_down": "Extend flaps one notch (toward full landing flaps) while airborne on final/short final.",
+                    "step_up": "Retract one notch only if unexpectedly slow with too much drag.",
+                    "up": "Retract flaps completely only for a go-around.",
+                },
             },
             "landing_phase": {
                 "type": "choice",
@@ -789,6 +800,8 @@ class MockDecisionClient:
                 pitch_probs = {"slight_push": 0.45, "center": 0.40, "slight_pull": 0.15}
                 brk_cmd = "none"
                 interval_probs = {"0.3s": 0.8, "1.0s": 0.2} if l_phase == "short_final" else {"1.0s": 0.85, "2.5s": 0.15}
+            target_flaps = 3 if (not snapshot.on_ground and snapshot.agl_ft <= 350.0) else (2 if not snapshot.on_ground else snapshot.flaps_index)
+            lnd_flaps = "step_down" if (not snapshot.on_ground and snapshot.flaps_index < target_flaps) else "hold"
             fake_lnd = {
                 "answers": {
                     "roll_cmd": {"type": "choice", "probabilities": {"center": 0.9, "slight_left": 0.05, "slight_right": 0.05}},
@@ -796,6 +809,7 @@ class MockDecisionClient:
                     "pitch_cmd": {"type": "choice", "probabilities": pitch_probs},
                     "throttle_delta": {"type": "choice", "probabilities": thr_probs},
                     "brake_cmd": {"type": "choice", "choice": brk_cmd, "probabilities": {brk_cmd: 0.95}},
+                    "flaps_cmd": {"type": "choice", "choice": lnd_flaps, "probabilities": {lnd_flaps: 0.9}},
                     "landing_phase": {"type": "choice", "choice": l_phase, "probabilities": {l_phase: 0.95}},
                     "next_check_in": {"type": "choice", "probabilities": interval_probs},
                 },

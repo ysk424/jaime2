@@ -475,7 +475,7 @@ class Jaime2StudentPilot:
                 should_send_flap = True
                 if decision.flaps_cmd in ("up", "step_up") and snap.flaps_index <= 0:
                     should_send_flap = False
-                elif decision.flaps_cmd == "step_down" and snap.flaps_pct >= 99.0:
+                elif decision.flaps_cmd == "step_down" and (snap.flaps_pct >= 99.0 or (self.config.stage == 6 and snap.on_ground)):
                     should_send_flap = False
                 if should_send_flap:
                     self.sim_io.set_flaps(decision.flaps_cmd, current_index=snap.flaps_index)
