@@ -289,12 +289,18 @@ def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, A
         return {
             "roll_cmd": {
                 "type": "choice",
-                "instructions": "Choose aileron position to align with centerline (turn > 0 -> RIGHT bank, turn < 0 -> LEFT bank; wings level in flare and rollout).",
+                "instructions": (
+                    "Choose aileron position to align with centerline (turn > 0 -> RIGHT bank, turn < 0 -> LEFT bank; cap bank <= 15 deg on approach, wings level in SKIM_IDLE and rollout). "
+                    "LEAD THE ROLL using roll rate Rr: when bank is already turning quickly toward your target (|Rr| >= 3 deg/s), return to 'center' EARLY so you don't overshoot left-right!"
+                ),
                 "criteria": ROLL_CRITERIA,
             },
             "rudder_cmd": {
                 "type": "choice",
-                "instructions": "Choose rudder pedal position (rwyErr > 0 means nose left of runway -> RIGHT rudder; rwyErr < 0 means nose right -> LEFT rudder).",
+                "instructions": (
+                    "Choose rudder pedal position: keep 'center' above 80 ft wheelAGL (use ailerons only while maneuvering on approach!). "
+                    "Only near touchdown / on ground (<=80ft or on_gnd=1), use rudder to hold runway heading (rwyErr > 0 -> RIGHT rudder; rwyErr < 0 -> LEFT rudder)."
+                ),
                 "criteria": RUDDER_CRITERIA,
             },
             "pitch_cmd": {

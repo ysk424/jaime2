@@ -69,8 +69,9 @@ def should_send_image(
         return False
     if image_mode == "always":
         return True
-    # Adaptive mode: Stage 1, 2, and 5 (telemetry nav) rely purely on instruments to save tokens/TPM.
-    if stage in (1, 2, 5):
+    # Adaptive mode: Stage 1, 2, 5 (telemetry nav), and 6 (final/landing) rely purely on instruments
+    # so RTT stays ~200 ms with zero timeout spikes (Stage 6 images spiked RTT to 1.4-4.8 s and caused bank divergence).
+    if stage in (1, 2, 5, 6):
         return False
     if stage == 4:
         # Watch runway centerline closely on ground roll and liftoff, then thin out above 50 ft AGL to keep RTT fast.
@@ -79,14 +80,6 @@ def should_send_image(
         if interrupt_reason is not None:
             return True
         return (now_t_s - last_image_t_s) >= adaptive_interval_s
-    if stage == 6:
-        # Below 60 ft AGL (flare/touchdown), drop images so RTT stays ~200 ms for tight surface-height flare control.
-        if not on_ground and agl_ft is not None and agl_ft < 60.0:
-            return False
-        if interrupt_reason is not None:
-            return True
-        min_img_gap = 0.85 if (on_ground or (agl_ft is not None and agl_ft < 400.0)) else adaptive_interval_s
-        return (now_t_s - last_image_t_s) >= min_img_gap
     if interrupt_reason is not None:
         return True
     if last_terrain_prob is not None and last_terrain_prob >= 0.45:
@@ -462,10 +455,10 @@ class Jaime2StudentPilot:
                         stage_ctx, hdg_err, nav, lnd = self._build_stage_context(snap)
                 elif self.config.stage == 5 and nav is not None:
                     on_approach_gate = nav.gate_ready or (
-                        nav.along_track_nm >= -4.2
-                        and abs(nav.cross_track_nm) <= 0.65
-                        and abs(nav.rwy_hdg_err_deg) <= 35.0
-                    )
+                        nav.along_track_nm >= -3.2
+                        and abs(nav.cross_track_nm) <= 0.25
+                        and abs(nav.rwy_hdg_err_deg) <= 15.0
+                    ) or nav.along_track_nm >= -2.5
                     if on_approach_gate:
                         self.config.stage = 6
                         self._touchdown_logged = False
@@ -522,7 +515,10 @@ class Jaime2StudentPilot:
             self.vestibular.arm(snap)
 
             sent_cmd = self.limiter.step_toward(decision.target_command, max(dt_step, 0.15))
-            use_rudder = self.config.stage in (4, 6)
+            # In Stage 6, only use rudder close to the runway (<= 80 ft wheelAGL or on ground) to prevent cross-controlled bank oscillation on approach.
+            use_rudder = self.config.stage == 4 or (
+                self.config.stage == 6 and (snap.on_ground or (lnd is not None and lnd.wheel_agl_ft <= 80.0))
+            )
             self.sim_io.send_axes(sent_cmd, include_rudder=use_rudder)
             # Brakes are strictly ground-only in Stage C/D (Stage 6).
             if self.config.stage == 6 and snap.on_ground and decision.brake_cmd in ("light", "firm"):
@@ -637,7 +633,10 @@ class Jaime2StudentPilot:
         # Between decisions: smoothly continue toward last target at physical hand speed (no PID).
         if self._last_target_cmd is not None:
             sent_cmd = self.limiter.step_toward(self._last_target_cmd, dt_step)
-            self.sim_io.send_axes(sent_cmd, include_rudder=(self.config.stage in (4, 6)))
+            between_rudder = self.config.stage == 4 or (
+                self.config.stage == 6 and (snap.on_ground or snap.wheel_agl_ft() <= 80.0)
+            )
+            self.sim_io.send_axes(sent_cmd, include_rudder=between_rudder)
             self.history.push(snap, sent_cmd)
         else:
             self.history.push(snap, None)
