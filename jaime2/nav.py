@@ -161,3 +161,83 @@ def compute_omal_rwy01_guidance(
         alt_error_ft=alt_msl_ft - tgt_alt,
         gate_ready=gate_ready,
     )
+
+
+@dataclass(frozen=True)
+class LandingGuidance:
+    """Telemetry-only guidance for OMAL RWY 01 final approach, flare, touchdown, and rollout."""
+
+    phase: str  # "final_approach" | "short_final" | "flare" | "rollout" | "stopped"
+    along_track_nm: float  # negative = before threshold, positive = down the runway
+    cross_track_nm: float  # + = right of centerline, - = left
+    dist_to_thr_nm: float
+    intercept_turn_deg: float  # + = turn right to intercept centerline
+    rwy_hdg_err_deg: float  # + = nose left of runway heading (steer/turn right)
+    gp_alt_msl_ft: float
+    gp_error_ft: float  # + = high above 3-deg path, - = low
+    rwy_agl_ft: float
+
+    def format_compact(self) -> str:
+        return (
+            f"LND[{self.phase}] along={self.along_track_nm:+.2f}NM XTRK={self.cross_track_nm:+.2f}NM "
+            f"turn={self.intercept_turn_deg:+.1f}deg rwyErr={self.rwy_hdg_err_deg:+.1f}deg "
+            f"gpALT={self.gp_alt_msl_ft:.0f} gpErr={self.gp_error_ft:+.0f}ft rwyAGL={self.rwy_agl_ft:.0f}ft"
+        )
+
+
+def compute_omal_rwy01_landing_guidance(
+    *,
+    lat_deg: float,
+    lon_deg: float,
+    hdg_true_deg: float,
+    alt_msl_ft: float,
+    on_ground: bool,
+    gs_kt: float,
+) -> LandingGuidance:
+    """Compute final approach & rollout geometry toward OMAL RWY 01 (aim point 0.15 NM past threshold)."""
+    along, cross = runway_cross_track_nm(
+        lat_deg, lon_deg, OMAL_RWY01_LAT_DEG, OMAL_RWY01_LON_DEG, OMAL_RWY01_TRUE_HDG_DEG
+    )
+    dist_thr = haversine_nm(lat_deg, lon_deg, OMAL_RWY01_LAT_DEG, OMAL_RWY01_LON_DEG)
+    rwy_hdg_err = signed_angle_diff_deg(OMAL_RWY01_TRUE_HDG_DEG, hdg_true_deg)
+    rwy_agl = alt_msl_ft - OMAL_RWY01_ELEV_FT
+
+    aim_lat, aim_lon = offset_latlon_nm(
+        OMAL_RWY01_LAT_DEG, OMAL_RWY01_LON_DEG, OMAL_RWY01_TRUE_HDG_DEG, 0.15
+    )
+    # While outside 0.4 NM, steer smoothly toward centerline ahead instead of straight at the threshold.
+    if not on_ground and along < -0.5:
+        inbound_opp = (OMAL_RWY01_TRUE_HDG_DEG + 180.0) % 360.0
+        lead_nm = max(0.0, abs(along) - max(0.4, min(1.2, abs(cross) * 2.5 + 0.5)))
+        tgt_lat, tgt_lon = offset_latlon_nm(OMAL_RWY01_LAT_DEG, OMAL_RWY01_LON_DEG, inbound_opp, lead_nm)
+    else:
+        tgt_lat, tgt_lon = aim_lat, aim_lon
+    intercept_brg = initial_bearing_deg(lat_deg, lon_deg, tgt_lat, tgt_lon)
+    intercept_turn = signed_angle_diff_deg(intercept_brg, hdg_true_deg)
+
+    dist_to_aim = max(0.0, 0.15 - along) if along <= 0.15 else 0.0
+    gp_alt = OMAL_RWY01_ELEV_FT + dist_to_aim * GLIDE_SLOPE_FT_PER_NM
+    gp_err = alt_msl_ft - gp_alt
+
+    if on_ground and gs_kt < 5.0:
+        phase = "stopped"
+    elif on_ground:
+        phase = "rollout"
+    elif rwy_agl <= 45.0 and along >= -0.4:
+        phase = "flare"
+    elif along >= -1.2 or rwy_agl <= 350.0:
+        phase = "short_final"
+    else:
+        phase = "final_approach"
+
+    return LandingGuidance(
+        phase=phase,
+        along_track_nm=along,
+        cross_track_nm=cross,
+        dist_to_thr_nm=dist_thr,
+        intercept_turn_deg=intercept_turn,
+        rwy_hdg_err_deg=rwy_hdg_err,
+        gp_alt_msl_ft=gp_alt,
+        gp_error_ft=gp_err,
+        rwy_agl_ft=rwy_agl,
+    )

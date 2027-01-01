@@ -16,6 +16,7 @@ class SimIO(Protocol):
     def read_snapshot(self, t_s: float) -> FlightSnapshot | None: ...
     def send_axes(self, cmd: AxisCommand, *, include_rudder: bool = False) -> None: ...
     def set_flaps(self, action: str, *, current_index: int = 0) -> None: ...
+    def apply_brakes(self, level: str) -> None: ...
     def close(self) -> None: ...
 
 
@@ -71,6 +72,14 @@ class SimConnectIO:
         if event_name is not None:
             self._sc.send_event(event_name, 0)
 
+    def apply_brakes(self, level: str) -> None:
+        """Apply wheel brakes on ground only using standard MSFS BRAKES event pulses."""
+        if level == "light":
+            self._sc.send_event("BRAKES", 0)
+        elif level == "firm":
+            self._sc.send_event("BRAKES", 0)
+            self._sc.send_event("BRAKES", 0)
+
     def close(self) -> None:
         self._sc.Close()
 
@@ -115,6 +124,7 @@ class MockSimIO:
         self.last_sent: AxisCommand | None = None
         self.flaps_index = 0
         self.flap_events: list[str] = []
+        self.brake_events: list[str] = []
 
     def _advance(self, t_s: float) -> None:
         if self._last_t is None:
@@ -218,6 +228,12 @@ class MockSimIO:
         elif action == "step_down":
             self.flaps_index = min(3, self.flaps_index + 1)
             self.flap_events.append("step_down")
+
+    def apply_brakes(self, level: str) -> None:
+        if level in ("light", "firm") and self.on_ground:
+            self.brake_events.append(level)
+            decel = 3.0 if level == "light" else 7.0
+            self.ias_kt = max(0.0, self.ias_kt - decel)
 
     def close(self) -> None:
         return None

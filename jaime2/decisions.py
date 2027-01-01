@@ -129,6 +129,20 @@ FLAPS_CMD_CRITERIA: dict[str, str] = {
 }
 
 
+BRAKE_CMD_CRITERIA: dict[str, str] = {
+    "none": "No brakes (airborne, flaring, or already stopped).",
+    "light": "Gentle wheel braking after touchdown while decelerating steadily.",
+    "firm": "Firm wheel braking on runway rollout to slow down decisively and stop.",
+}
+LANDING_PHASE_CRITERIA: dict[str, str] = {
+    "final_approach": "On approach above ~350 ft AGL; line up with centerline, follow 3-deg glide path, steady ~70-80 kt.",
+    "short_final": "Below ~350 ft AGL down to ~45 ft AGL; keep centerline tight, steady descent toward threshold.",
+    "flare": "Below ~45 ft AGL near runway; reduce throttle to idle, smoothly pitch up to arrest sink rate for soft touchdown.",
+    "rollout": "On ground after touchdown; throttle idle, hold runway heading with rudder, apply brakes to decelerate.",
+    "stopped": "On ground and nearly stopped (<5 kt); hold throttle idle and brakes.",
+}
+
+
 @dataclass(frozen=True)
 class DecisionResult:
     target_command: AxisCommand
@@ -146,6 +160,8 @@ class DecisionResult:
     terrain_action: str | None = None
     takeoff_phase: str | None = None
     flaps_cmd: str = "hold"
+    landing_phase: str | None = None
+    brake_cmd: str = "none"
 
 
 def build_prompt_text(
@@ -173,6 +189,13 @@ def build_prompt_text(
             " 3-axis telemetry nav to OMAL RWY01 final gate (4NM out, ~2140ft MSL, true hdg 007). "
             "Follow turn=tgtBRG-hdg (+ turn RIGHT, - turn LEFT), hold target altitude (altErr=alt-tgtALT: + too high, - too low), "
             "cruise smoothly ~85-100kt (slow toward 75-85kt when aligning final)."
+        )
+    elif stage == 6:
+        rule_line = (
+            " 4-axis + flaps + brakes landing on OMAL RWY01 (869ft MSL, true hdg 007). "
+            "Final approach: follow turn/XTRK to centerline, manage gpErr (+ high -> descend more, - low -> add power/less descent), ~65-75kt. "
+            "Flare (<45ft rwyAGL): throttle to idle, gently pull nose up to soften touchdown. "
+            "Rollout (on_gnd=1): throttle idle, RUDDER to keep rwyErr near 0 (+ right drift/heading left -> RIGHT rudder), apply brakes until stopped."
         )
     elif has_image:
         rule_line = (
@@ -252,6 +275,44 @@ def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, A
                 "type": "choice",
                 "instructions": "Prefer 2.5-4.0s when tracking steadily enroute; use 1.0s while turning strongly or aligning final.",
                 "criteria": INTERVAL_CRITERIA,
+            },
+        }
+    if stage == 6:
+        return {
+            "roll_cmd": {
+                "type": "choice",
+                "instructions": "Choose aileron position to align with centerline (turn > 0 -> RIGHT bank, turn < 0 -> LEFT bank; wings level in flare and rollout).",
+                "criteria": ROLL_CRITERIA,
+            },
+            "rudder_cmd": {
+                "type": "choice",
+                "instructions": "Choose rudder pedal position (rwyErr > 0 means nose left of runway -> RIGHT rudder; rwyErr < 0 means nose right -> LEFT rudder).",
+                "criteria": RUDDER_CRITERIA,
+            },
+            "pitch_cmd": {
+                "type": "choice",
+                "instructions": "Choose elevator position: track 3-deg path (gpErr > 0 -> lower nose slightly, gpErr < 0 -> raise nose slightly); below 45ft rwyAGL flare smoothly nose up; on ground center.",
+                "criteria": PITCH_CRITERIA,
+            },
+            "throttle_delta": {
+                "type": "choice",
+                "instructions": "Choose throttle adjustment: steady ~65-75kt on final, reduce to idle in flare and rollout.",
+                "criteria": THROTTLE_CRITERIA,
+            },
+            "brake_cmd": {
+                "type": "choice",
+                "instructions": "Choose wheel brake level (MUST be 'none' while airborne; light/firm on ground after touchdown to stop).",
+                "criteria": BRAKE_CMD_CRITERIA,
+            },
+            "landing_phase": {
+                "type": "choice",
+                "instructions": "Identify current landing phase.",
+                "criteria": LANDING_PHASE_CRITERIA,
+            },
+            "next_check_in": {
+                "type": "choice",
+                "instructions": "Use 1.0s on final approach (>350ft AGL), 0.3s on short final/flare/rollout, and 2.5s once stopped.",
+                "criteria": TAKEOFF_INTERVAL_CRITERIA,
             },
         }
 
@@ -437,6 +498,27 @@ def parse_decision_response(
         if cand in ("hold", "up", "step_up", "step_down"):
             flaps_cmd = cand
 
+    landing_phase: str | None = None
+    lnd_ans = answers.get("landing_phase")
+    if isinstance(lnd_ans, dict):
+        if lnd_ans.get("choice") is not None:
+            landing_phase = str(lnd_ans["choice"])
+        else:
+            lp = _extract_choice_probs(lnd_ans)
+            if lp:
+                landing_phase = max(lp, key=lp.__getitem__)
+
+    brake_cmd = "none"
+    brk_ans = answers.get("brake_cmd")
+    if isinstance(brk_ans, dict):
+        if brk_ans.get("choice") is not None:
+            bc = str(brk_ans["choice"])
+        else:
+            bp = _extract_choice_probs(brk_ans)
+            bc = max(bp, key=bp.__getitem__) if bp else "none"
+        if bc in ("none", "light", "firm"):
+            brake_cmd = bc
+
     in_tok, out_tok, raw_usage = _extract_usage_tokens(response_json)
     est_usd = (in_tok / 1_000_000.0) * DECISION_INPUT_USD_PER_1M
 
@@ -461,6 +543,8 @@ def parse_decision_response(
         terrain_action=terrain_action,
         takeoff_phase=takeoff_phase,
         flaps_cmd=flaps_cmd,
+        landing_phase=landing_phase,
+        brake_cmd=brake_cmd,
     )
 
 
@@ -502,7 +586,7 @@ class GeminiDecisionClient:
             has_image=vision is not None,
             takeoff_context=takeoff_context,
         )
-        questions = build_questions(stage, include_terrain=(stage not in (4, 5) and vision is not None))
+        questions = build_questions(stage, include_terrain=(stage not in (4, 5, 6) and vision is not None))
         payload = build_decisions_payload(
             model=self.model,
             prompt_text=prompt_text,
@@ -677,6 +761,54 @@ class MockDecisionClient:
                 max_interval_s=self.max_interval_s,
                 used_image=False,
                 image_framing=None,
+                is_mock=True,
+            )
+
+        if stage == 6:
+            if snapshot.on_ground and snapshot.gs_kt < 5.0:
+                l_phase = "stopped"
+                thr_probs = {"cut": 1.0}
+                pitch_probs = {"center": 1.0}
+                brk_cmd = "firm"
+                interval_probs = {"2.5s": 1.0}
+            elif snapshot.on_ground:
+                l_phase = "rollout"
+                thr_probs = {"cut": 1.0}
+                pitch_probs = {"center": 1.0}
+                brk_cmd = "firm" if snapshot.gs_kt > 20.0 else "light"
+                interval_probs = {"0.3s": 0.9, "1.0s": 0.1}
+            elif snapshot.agl_ft <= 45.0:
+                l_phase = "flare"
+                thr_probs = {"cut": 0.85, "slight_down": 0.15}
+                pitch_probs = {"pull": 0.65, "slight_pull": 0.35}
+                brk_cmd = "none"
+                interval_probs = {"0.3s": 0.95, "1.0s": 0.05}
+            else:
+                l_phase = "short_final" if snapshot.agl_ft <= 350.0 else "final_approach"
+                thr_probs = {"hold": 0.65, "slight_down": 0.25, "slight_up": 0.10}
+                pitch_probs = {"slight_push": 0.45, "center": 0.40, "slight_pull": 0.15}
+                brk_cmd = "none"
+                interval_probs = {"0.3s": 0.8, "1.0s": 0.2} if l_phase == "short_final" else {"1.0s": 0.85, "2.5s": 0.15}
+            fake_lnd = {
+                "answers": {
+                    "roll_cmd": {"type": "choice", "probabilities": {"center": 0.9, "slight_left": 0.05, "slight_right": 0.05}},
+                    "rudder_cmd": {"type": "choice", "probabilities": {"center": 0.9, "slight_left": 0.05, "slight_right": 0.05}},
+                    "pitch_cmd": {"type": "choice", "probabilities": pitch_probs},
+                    "throttle_delta": {"type": "choice", "probabilities": thr_probs},
+                    "brake_cmd": {"type": "choice", "choice": brk_cmd, "probabilities": {brk_cmd: 0.95}},
+                    "landing_phase": {"type": "choice", "choice": l_phase, "probabilities": {l_phase: 0.95}},
+                    "next_check_in": {"type": "choice", "probabilities": interval_probs},
+                },
+                "usageMetadata": {"total_input_tokens": 270 + (266 if vision else 0), "total_output_tokens": 0},
+            }
+            return parse_decision_response(
+                fake_lnd,
+                current_throttle=clamp(snapshot.throttle_pct / 100.0, 0.0, 1.0),
+                rtt_ms=1.0,
+                min_interval_s=self.min_interval_s,
+                max_interval_s=self.max_interval_s,
+                used_image=vision is not None,
+                image_framing=vision.framing if vision is not None else None,
                 is_mock=True,
             )
 

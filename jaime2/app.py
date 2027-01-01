@@ -30,7 +30,7 @@ from .control import AxisSlewLimiter
 from .decisions import DecisionResult, GeminiDecisionClient, MockDecisionClient
 from .experience import ExperienceMemory
 from .gemini_key import load_gemini_api_key
-from .nav import NavGuidance, compute_omal_rwy01_guidance
+from .nav import LandingGuidance, NavGuidance, compute_omal_rwy01_guidance, compute_omal_rwy01_landing_guidance
 from .recorder import FlightRecorder
 from .sim_io import MockSimIO, SimConnectIO, SimIO
 from .telemetry import FlightSnapshot, HistoryBuffer, VestibularInterrupt
@@ -78,6 +78,13 @@ def should_send_image(
         if interrupt_reason is not None:
             return True
         return (now_t_s - last_image_t_s) >= adaptive_interval_s
+    if stage == 6:
+        # On final/flare/rollout, send forward view at most every ~0.65 s below 400 ft AGL (prevents RTT spikes),
+        # and every adaptive_interval_s above 400 ft AGL.
+        if interrupt_reason is not None:
+            return True
+        min_img_gap = 0.65 if (on_ground or (agl_ft is not None and agl_ft < 400.0)) else adaptive_interval_s
+        return (now_t_s - last_image_t_s) >= min_img_gap
     if interrupt_reason is not None:
         return True
     if last_terrain_prob is not None and last_terrain_prob >= 0.45:
@@ -143,6 +150,10 @@ class Jaime2StudentPilot:
         self._takeoff_rwy_hdg: float | None = None
         self._takeoff_field_elev_ft: float | None = None
         self._gate_ready_logged = False
+        self._touchdown_logged = False
+        self._stopped_logged = False
+        self._prev_vs_fpm = 0.0
+        self._prev_ias_kt = 0.0
 
     @property
     def authority(self) -> AuthorityMode:
@@ -174,7 +185,9 @@ class Jaime2StudentPilot:
             field_elev_ft=round(snap.alt_msl_ft, 1),
         )
 
-    def _build_stage_context(self, snap: FlightSnapshot) -> tuple[str | None, float | None, NavGuidance | None]:
+    def _build_stage_context(
+        self, snap: FlightSnapshot
+    ) -> tuple[str | None, float | None, NavGuidance | None, LandingGuidance | None]:
         if self.config.stage == 4:
             if self._takeoff_rwy_hdg is None:
                 self._capture_takeoff_reference(snap)
@@ -186,7 +199,7 @@ class Jaime2StudentPilot:
                 f"TO rwy_hdg={rwy_hdg:03.0f} hdg_err={hdg_err:+.1f}deg "
                 f"elev={elev:.0f}ft alt_gain={alt_gain:+.0f}ft on_gnd={int(snap.on_ground)}"
             )
-            return ctx, hdg_err, None
+            return ctx, hdg_err, None, None
         if self.config.stage == 5:
             nav = compute_omal_rwy01_guidance(
                 lat_deg=snap.lat_deg,
@@ -194,8 +207,18 @@ class Jaime2StudentPilot:
                 hdg_true_deg=snap.hdg_true_deg,
                 alt_msl_ft=snap.alt_msl_ft,
             )
-            return nav.format_compact(), None, nav
-        return None, None, None
+            return nav.format_compact(), None, nav, None
+        if self.config.stage == 6:
+            lnd = compute_omal_rwy01_landing_guidance(
+                lat_deg=snap.lat_deg,
+                lon_deg=snap.lon_deg,
+                hdg_true_deg=snap.hdg_true_deg,
+                alt_msl_ft=snap.alt_msl_ft,
+                on_ground=snap.on_ground,
+                gs_kt=snap.gs_kt,
+            )
+            return lnd.format_compact(), None, None, lnd
+        return None, None, None, None
 
     def _apply_pending_authority(self, snap: FlightSnapshot) -> None:
         with self._authority_lock:
@@ -253,6 +276,9 @@ class Jaime2StudentPilot:
                         self._takeoff_field_elev_ft = None
                     if self.config.stage == 5:
                         self._gate_ready_logged = False
+                    if self.config.stage == 6:
+                        self._touchdown_logged = False
+                        self._stopped_logged = False
                     self.recorder.record_event("stage", t_s, stage=self.config.stage)
                     self._emit(f"[STAGE] -> {STAGE_LABELS[self.config.stage]}")
             elif low.startswith("img "):
@@ -306,10 +332,35 @@ class Jaime2StudentPilot:
             self.vestibular.arm(snap)
             self._bumpless_initialized = True
 
-        # Observe impact events passively (NO terrain rescue).
+        # Observe touchdown / rollout stop / impact events passively (NO terrain rescue).
         if not snap.on_ground and snap.agl_ft > 30.0:
             self._was_airborne = True
             self._collision_logged = False
+            self._touchdown_logged = False
+            self._stopped_logged = False
+        elif self.config.stage == 6 and self._was_airborne and snap.on_ground and not self._touchdown_logged:
+            self._touchdown_logged = True
+            lnd_td = compute_omal_rwy01_landing_guidance(
+                lat_deg=snap.lat_deg,
+                lon_deg=snap.lon_deg,
+                hdg_true_deg=snap.hdg_true_deg,
+                alt_msl_ft=snap.alt_msl_ft,
+                on_ground=True,
+                gs_kt=snap.gs_kt,
+            )
+            self.recorder.record_event(
+                "touchdown",
+                t_s,
+                vs_fpm=round(self._prev_vs_fpm, 0),
+                ias_kt=round(self._prev_ias_kt, 1),
+                bank_deg=round(snap.bank_deg, 1),
+                cross_nm=round(lnd_td.cross_track_nm, 3),
+                along_nm=round(lnd_td.along_track_nm, 3),
+            )
+            self._emit(
+                f"[TOUCHDOWN] VS={self._prev_vs_fpm:+.0f}fpm IAS={self._prev_ias_kt:.0f}kt "
+                f"B={snap.bank_deg:+.1f}° XTRK={lnd_td.cross_track_nm:+.2f}NM along={lnd_td.along_track_nm:+.2f}NM"
+            )
         elif detect_collision(self._was_airborne, snap) and not self._collision_logged:
             self._collision_logged = True
             self.recorder.record_event(
@@ -320,6 +371,12 @@ class Jaime2StudentPilot:
                 g_force=round(snap.g_force, 2),
             )
             self._emit(f"[COLLISION] 衝突を検知しました（観察記録済み | VS={snap.vs_fpm:+.0f} B={snap.bank_deg:+.1f}）")
+        if self.config.stage == 6 and snap.on_ground and self._touchdown_logged and snap.gs_kt < 5.0 and not self._stopped_logged:
+            self._stopped_logged = True
+            self.recorder.record_event("stopped", t_s, alt_msl_ft=round(snap.alt_msl_ft, 0))
+            self._emit("[STOPPED] OMAL RWY01 滑走停止しました！")
+        self._prev_vs_fpm = snap.vs_fpm
+        self._prev_ias_kt = snap.ias_kt
 
         self.experience.update(snap)
         if len(self.experience.samples) - self._last_save_count >= 15:
@@ -360,7 +417,7 @@ class Jaime2StudentPilot:
 
             hist_text = self.history.format_recent_table(t_s)
             exp_hint = self.experience.summarize_for_prompt(snap)
-            stage_ctx, hdg_err, nav = self._build_stage_context(snap)
+            stage_ctx, hdg_err, nav, lnd = self._build_stage_context(snap)
 
             if nav is not None and nav.gate_ready and not self._gate_ready_logged:
                 self._gate_ready_logged = True
@@ -408,8 +465,12 @@ class Jaime2StudentPilot:
             self.vestibular.arm(snap)
 
             sent_cmd = self.limiter.step_toward(decision.target_command, max(dt_step, 0.15))
-            use_rudder = self.config.stage == 4
+            use_rudder = self.config.stage in (4, 6)
             self.sim_io.send_axes(sent_cmd, include_rudder=use_rudder)
+            # Brakes are strictly ground-only in Stage C/D (Stage 6).
+            if self.config.stage == 6 and snap.on_ground and decision.brake_cmd in ("light", "firm"):
+                self.sim_io.apply_brakes(decision.brake_cmd)
+                self.recorder.record_event("brake", t_s, level=decision.brake_cmd, gs_kt=round(snap.gs_kt, 1))
             if decision.flaps_cmd != "hold":
                 should_send_flap = True
                 if decision.flaps_cmd in ("up", "step_up") and snap.flaps_index <= 0:
@@ -425,7 +486,11 @@ class Jaime2StudentPilot:
             nav_tag = (
                 f" {nav.phase} D={nav.dist_to_thr_nm:.1f}NM turn={nav.heading_error_deg:+.0f} X={nav.cross_track_nm:+.2f} dA={nav.alt_error_ft:+.0f}"
                 if nav is not None
-                else ""
+                else (
+                    f" {lnd.phase} along={lnd.along_track_nm:+.2f} X={lnd.cross_track_nm:+.2f} gp={lnd.gp_error_ft:+.0f} rAGL={lnd.rwy_agl_ft:.0f}"
+                    if lnd is not None
+                    else ""
+                )
             )
             nav_dict = (
                 {
@@ -442,7 +507,21 @@ class Jaime2StudentPilot:
                     "gate_ready": nav.gate_ready,
                 }
                 if nav is not None
-                else None
+                else (
+                    {
+                        "phase": lnd.phase,
+                        "along_track_nm": round(lnd.along_track_nm, 2),
+                        "cross_track_nm": round(lnd.cross_track_nm, 2),
+                        "dist_to_thr_nm": round(lnd.dist_to_thr_nm, 2),
+                        "intercept_turn_deg": round(lnd.intercept_turn_deg, 1),
+                        "rwy_hdg_err_deg": round(lnd.rwy_hdg_err_deg, 1),
+                        "gp_alt_msl_ft": round(lnd.gp_alt_msl_ft, 0),
+                        "gp_error_ft": round(lnd.gp_error_ft, 0),
+                        "rwy_agl_ft": round(lnd.rwy_agl_ft, 0),
+                    }
+                    if lnd is not None
+                    else None
+                )
             )
             self.recorder.record_decision(
                 t_s=t_s,
@@ -464,9 +543,10 @@ class Jaime2StudentPilot:
             to_tag = f" PH={decision.takeoff_phase}" if decision.takeoff_phase else ""
             err_tag = f" dH={hdg_err:+.1f}" if hdg_err is not None else ""
             flp_tag = f" FLP={decision.flaps_cmd}" if decision.flaps_cmd != "hold" else ""
+            brk_tag = f" BRK={decision.brake_cmd}" if decision.brake_cmd != "none" else ""
             self._emit(
                 f"[J2] t={t_s:5.1f}s S{self.config.stage} | next={decision.next_check_in_s:.1f}s "
-                f"rtt={decision.rtt_ms:.0f}ms tok={decision.input_tokens}{img_tag}{int_tag}{terr_tag}{act_tag}{to_tag}{err_tag}{flp_tag}{nav_tag} | "
+                f"rtt={decision.rtt_ms:.0f}ms tok={decision.input_tokens}{img_tag}{int_tag}{terr_tag}{act_tag}{to_tag}{err_tag}{flp_tag}{brk_tag}{nav_tag} | "
                 f"{sent_cmd.format_short(show_rudder=use_rudder)} | IAS={snap.ias_kt:.0f} ALT={snap.alt_msl_ft:.0f} B={snap.bank_deg:+.1f} F={snap.flaps_pct:.0f}%"
             )
             return False, decision
@@ -474,7 +554,7 @@ class Jaime2StudentPilot:
         # Between decisions: smoothly continue toward last target at physical hand speed (no PID).
         if self._last_target_cmd is not None:
             sent_cmd = self.limiter.step_toward(self._last_target_cmd, dt_step)
-            self.sim_io.send_axes(sent_cmd, include_rudder=(self.config.stage == 4))
+            self.sim_io.send_axes(sent_cmd, include_rudder=(self.config.stage in (4, 6)))
             self.history.push(snap, sent_cmd)
         else:
             self.history.push(snap, None)
@@ -537,6 +617,7 @@ def map_keypress_to_command(key: str, ext_key: str | None = None) -> str | None:
         "3": "stage 3",
         "4": "stage 4",
         "5": "stage 5",
+        "6": "stage 6",
         "q": "quit",
         "s": "status",
         "t": "take",
@@ -736,7 +817,7 @@ def main(argv: list[str] | None = None) -> int:
         f"[READY] JAIME2 v0.1 (Student Pilot) | stage={STAGE_LABELS[config.stage]} "
         f"| mission={config.mission!r} | auth={pilot.authority}\n"
         f"        矢印キー(即時): ←左旋回 / →右旋回 / ↑上昇 / ↓降下 / Space直進\n"
-        f"        その他(即時): 1-5:Stage(4=離陸/5=OMALゲート誘導) / i:画像モード / f:crop↔full / t:委譲 / r:返却 / s:状態 / q:終了\n"
+        f"        その他(即時): 1-6:Stage(4=離陸/5=ゲート/6=着陸) / i:画像モード / f:crop↔full / t:委譲 / r:返却 / s:状態 / q:終了\n"
         f"        ログ: {recorder.path}"
     )
 

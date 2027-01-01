@@ -121,6 +121,8 @@ class FlightRecorder:
                 "terrain_action": decision.terrain_action,
                 "takeoff_phase": decision.takeoff_phase,
                 "flaps_cmd": decision.flaps_cmd,
+                "landing_phase": decision.landing_phase,
+                "brake_cmd": decision.brake_cmd,
                 "nav": nav,
                 "is_mock": decision.is_mock,
                 "snapshot": snapshot.to_dict(),
