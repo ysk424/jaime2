@@ -48,10 +48,13 @@ STAGE_ALIASES: dict[str, int] = {
     "d": 6,
     "land": 6,
     "landing": 6,
+    "e": 4,
+    "solo": 4,
 }
 
 DEFAULT_LOG_DIR = Path("logs")
 DEFAULT_MEMORY_DIR = Path("memory/local")
+DEFAULT_SOLO_VOICES_DIR = Path("voices") / "solo"
 
 
 @dataclass
@@ -82,6 +85,9 @@ class RuntimeConfig:
     return_button: int = RETURN_BUTTON
     log_dir: Path = DEFAULT_LOG_DIR
     memory_dir: Path = DEFAULT_MEMORY_DIR
+    voices_dir: Path = DEFAULT_SOLO_VOICES_DIR
+    solo_mode: bool = False
+    voice_enabled: bool = False
     dll_path: str | None = None
     aircraft_override: str | None = None
     duration_s: float | None = None

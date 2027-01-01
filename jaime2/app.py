@@ -12,6 +12,7 @@ import time
 from typing import Any
 
 from .authority import AuthorityMode, AuthorityMonitor
+from .commentary import DEFAULT_SOLO_VOICES_DIR, SoloCommentaryDirector, SoloVoicePlayer
 from .config import (
     DEFAULT_DECISION_MODEL,
     DEFAULT_LOG_DIR,
@@ -111,6 +112,7 @@ class Jaime2StudentPilot:
         decision_client: Any,
         vision_capturer: ForwardVisionCapturer | None = None,
         recorder: FlightRecorder | None = None,
+        voice_player: SoloVoicePlayer | None = None,
         clock_fn: Callable[[], float] = time.monotonic,
         printer: Callable[[str], None] = print,
     ) -> None:
@@ -157,6 +159,12 @@ class Jaime2StudentPilot:
         self._prev_ias_kt = 0.0
         self._last_flap_t = -999.0
         self._skim_idle_since: float | None = None
+        self.voice = voice_player or SoloVoicePlayer(
+            config.voices_dir,
+            enabled=config.voice_enabled,
+            on_log=self._emit,
+        )
+        self.commentary = SoloCommentaryDirector(self.voice)
 
     @property
     def authority(self) -> AuthorityMode:
@@ -261,9 +269,11 @@ class Jaime2StudentPilot:
             if self.config.stage == 4:
                 self._capture_takeoff_reference(snap)
             self._emit(f"[AUTH] 操縦権 -> JAIME2 ({reason}) | 初期引き継ぎ {bumpless.format_short()}")
+            self.commentary.on_authority("jaime2", snap.t_s)
         else:
             self._last_target_cmd = None
             self._emit(f"[AUTH] 操縦権 -> 機長 ({reason}) | 3軸送信を即停止しました")
+            self.commentary.on_authority("captain", snap.t_s)
 
     def _process_console_commands(self, t_s: float) -> bool:
         """Process operator commands; returns True when quit was requested."""
@@ -379,6 +389,7 @@ class Jaime2StudentPilot:
                 f"[TOUCHDOWN] VS={self._prev_vs_fpm:+.0f}fpm IAS={self._prev_ias_kt:.0f}kt "
                 f"B={snap.bank_deg:+.1f}° XTRK={lnd_td.cross_track_nm:+.2f}NM along={lnd_td.along_track_nm:+.2f}NM"
             )
+            self.commentary.on_touchdown(self._prev_vs_fpm, t_s)
         elif detect_collision(self._was_airborne, snap) and not self._collision_logged:
             self._collision_logged = True
             self.recorder.record_event(
@@ -393,6 +404,7 @@ class Jaime2StudentPilot:
             self._stopped_logged = True
             self.recorder.record_event("stopped", t_s, alt_msl_ft=round(snap.alt_msl_ft, 0))
             self._emit("[STOPPED] OMAL RWY01 滑走停止しました！")
+            self.commentary.on_stopped(t_s)
         self._prev_vs_fpm = snap.vs_fpm
         self._prev_ias_kt = snap.ias_kt
 
@@ -436,6 +448,33 @@ class Jaime2StudentPilot:
             hist_text = self.history.format_recent_table(t_s)
             exp_hint = self.experience.summarize_for_prompt(snap)
             stage_ctx, hdg_err, nav, lnd = self._build_stage_context(snap)
+
+            # Seamless Solo Flight progression: Stage A (4) -> Stage B (5) -> Stage C/D (6)
+            if self.config.solo_mode:
+                if self.config.stage == 4 and not snap.on_ground:
+                    elev = self._takeoff_field_elev_ft if self._takeoff_field_elev_ft is not None else snap.alt_msl_ft
+                    if (snap.alt_msl_ft - elev) >= 600.0:
+                        self.config.stage = 5
+                        self._gate_ready_logged = False
+                        self.recorder.record_event("stage", t_s, stage=5, reason="solo_auto_climb_complete")
+                        self._emit("[SOLO] 安全高度到達 (+600ft) -> Stage B (OMAL RWY01 航法) へ自動移行！")
+                        self.commentary.on_stage_transition(5, t_s)
+                        stage_ctx, hdg_err, nav, lnd = self._build_stage_context(snap)
+                elif self.config.stage == 5 and nav is not None:
+                    on_approach_gate = nav.gate_ready or (
+                        nav.along_track_nm >= -4.2
+                        and abs(nav.cross_track_nm) <= 0.65
+                        and abs(nav.rwy_hdg_err_deg) <= 35.0
+                    )
+                    if on_approach_gate:
+                        self.config.stage = 6
+                        self._touchdown_logged = False
+                        self._stopped_logged = False
+                        self._skim_idle_since = None
+                        self.recorder.record_event("stage", t_s, stage=6, reason="solo_auto_gate_reached")
+                        self._emit("[SOLO] ファイナルゲート到達 -> Stage C/D (OMAL RWY01 着陸) へ自動移行！")
+                        self.commentary.on_stage_transition(6, t_s)
+                        stage_ctx, hdg_err, nav, lnd = self._build_stage_context(snap)
 
             if nav is not None and nav.gate_ready and not self._gate_ready_logged:
                 self._gate_ready_logged = True
@@ -514,6 +553,15 @@ class Jaime2StudentPilot:
                         **flap_info,
                     )
                     self._emit(f"[FLAP] {decision.flaps_cmd} from {snap.flaps_pct:.0f}%(#{snap.flaps_index}) -> {flap_info}")
+                    self.commentary.on_flaps(decision.flaps_cmd, t_s)
+            self.commentary.tick(
+                t_s=t_s,
+                stage=self.config.stage,
+                snap=snap,
+                nav=nav,
+                lnd=lnd,
+                takeoff_phase=decision.takeoff_phase,
+            )
             self.experience.record_action(snap, sent_cmd)
             self.history.push(snap, sent_cmd)
 
@@ -719,8 +767,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--stage",
         type=parse_stage_arg,
         default=1,
-        help="実験ステージ (1:直進 / 2:旋回 / 3:山回避 / 4|a|takeoff:離陸＆初期上昇)",
+        help="実験ステージ (1:直進 / 2:旋回 / 3:山回避 / 4|a|takeoff:離陸 / 5|b|gate:航法 / 6|c|d|landing:着陸 / solo|e:通しソロ)",
     )
+    p.add_argument("--solo", action="store_true", help="OMAK RWY15 -> OMAL RWY01 通しソロフライト（自動遷移＋英語コパイロット音声）")
+    p.add_argument("--voice", action="store_true", help="事前録音した英語コパイロット音声を有効化")
+    p.add_argument("--no-voice", action="store_true", help="英語コパイロット音声を無効化")
+    p.add_argument("--voices-dir", type=Path, default=DEFAULT_SOLO_VOICES_DIR, help="事前録音 WAV フォルダ (既定: voices/solo)")
     p.add_argument("--mission", default="straight", help="初期ミッション指示 (例: straight, right, left, climb)")
     p.add_argument("--model", default=DEFAULT_DECISION_MODEL, help=f"Decision モデル (既定: {DEFAULT_DECISION_MODEL})")
     p.add_argument(
@@ -754,10 +806,21 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_arg_parser().parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    args = build_arg_parser().parse_args(raw_argv)
+    # Recognize --solo OR --stage solo / --stage e
+    stage_raw_is_solo = False
+    for i, tok in enumerate(raw_argv):
+        if tok == "--stage" and i + 1 < len(raw_argv) and raw_argv[i + 1].strip().lower() in ("solo", "e"):
+            stage_raw_is_solo = True
+        elif tok.startswith("--stage=") and tok.split("=", 1)[1].strip().lower() in ("solo", "e"):
+            stage_raw_is_solo = True
+    solo_mode = bool(args.solo or stage_raw_is_solo)
+    stage = 4 if args.solo else args.stage
+    voice_enabled = False if args.no_voice else bool(args.voice or solo_mode)
     config = RuntimeConfig(
         model=args.model,
-        stage=args.stage,
+        stage=stage,
         mission=args.mission,
         image_mode=args.image_mode,
         vision_framing=args.framing,
@@ -773,6 +836,9 @@ def main(argv: list[str] | None = None) -> int:
         return_button=args.return_btn,
         log_dir=args.log_dir,
         memory_dir=args.memory_dir,
+        voices_dir=args.voices_dir,
+        solo_mode=solo_mode,
+        voice_enabled=voice_enabled,
         dll_path=args.dll_path,
         duration_s=args.duration,
     )
@@ -848,8 +914,16 @@ def main(argv: list[str] | None = None) -> int:
     stop_console = threading.Event()
     _start_stdin_reader(pilot, stop_console)
 
+    if config.voice_enabled:
+        present, total = pilot.voice.available_count()
+        print(f"[VOICE] English Solo Co-pilot ready: {present}/{total} clips ({config.voices_dir})")
+        pilot.voice.start()
+        if present > 0:
+            pilot.commentary.on_ready()
+
+    solo_tag = " [SOLO AUTO 4->5->6]" if config.solo_mode else ""
     print(
-        f"[READY] JAIME2 v0.1 (Student Pilot) | stage={STAGE_LABELS[config.stage]} "
+        f"[READY] JAIME2 v0.1 (Student Pilot) | stage={STAGE_LABELS[config.stage]}{solo_tag} "
         f"| mission={config.mission!r} | auth={pilot.authority}\n"
         f"        矢印キー(即時): ←左旋回 / →右旋回 / ↑上昇 / ↓降下 / Space直進\n"
         f"        その他(即時): 1-6:Stage(4=離陸/5=ゲート/6=着陸) / i:画像モード / f:crop↔full / t:委譲 / r:返却 / s:状態 / q:終了\n"
@@ -862,6 +936,7 @@ def main(argv: list[str] | None = None) -> int:
         stop_console.set()
         if hid_monitor is not None:
             hid_monitor.stop()
+        pilot.voice.stop()
         sim_io.close()
 
     print(summary)
