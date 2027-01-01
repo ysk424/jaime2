@@ -176,12 +176,13 @@ class LandingGuidance:
     gp_alt_msl_ft: float
     gp_error_ft: float  # + = high above 3-deg path, - = low
     rwy_agl_ft: float
+    wheel_agl_ft: float  # radar/surface-referenced height above runway surface (~0 at touchdown)
 
     def format_compact(self) -> str:
         return (
             f"LND[{self.phase}] along={self.along_track_nm:+.2f}NM XTRK={self.cross_track_nm:+.2f}NM "
             f"turn={self.intercept_turn_deg:+.1f}deg rwyErr={self.rwy_hdg_err_deg:+.1f}deg "
-            f"gpALT={self.gp_alt_msl_ft:.0f} gpErr={self.gp_error_ft:+.0f}ft rwyAGL={self.rwy_agl_ft:.0f}ft"
+            f"gpALT={self.gp_alt_msl_ft:.0f} gpErr={self.gp_error_ft:+.0f}ft wheelAGL={self.wheel_agl_ft:.0f}ft"
         )
 
 
@@ -193,6 +194,8 @@ def compute_omal_rwy01_landing_guidance(
     alt_msl_ft: float,
     on_ground: bool,
     gs_kt: float,
+    agl_ft: float | None = None,
+    gear_agl_offset_ft: float = 4.0,
 ) -> LandingGuidance:
     """Compute final approach & rollout geometry toward OMAL RWY 01 (aim point 0.15 NM past threshold)."""
     along, cross = runway_cross_track_nm(
@@ -201,6 +204,8 @@ def compute_omal_rwy01_landing_guidance(
     dist_thr = haversine_nm(lat_deg, lon_deg, OMAL_RWY01_LAT_DEG, OMAL_RWY01_LON_DEG)
     rwy_hdg_err = signed_angle_diff_deg(OMAL_RWY01_TRUE_HDG_DEG, hdg_true_deg)
     rwy_agl = alt_msl_ft - OMAL_RWY01_ELEV_FT
+    # Surface-referenced AGL avoids threshold-elevation mismatch (OMAL touchdown sits ~17 ft below 869 ft).
+    wheel_agl = max(0.0, agl_ft - gear_agl_offset_ft) if agl_ft is not None else max(0.0, rwy_agl)
 
     aim_lat, aim_lon = offset_latlon_nm(
         OMAL_RWY01_LAT_DEG, OMAL_RWY01_LON_DEG, OMAL_RWY01_TRUE_HDG_DEG, 0.15
@@ -223,9 +228,9 @@ def compute_omal_rwy01_landing_guidance(
         phase = "stopped"
     elif on_ground:
         phase = "rollout"
-    elif rwy_agl <= 45.0 and along >= -0.4:
+    elif wheel_agl <= 40.0 and along >= -0.4:
         phase = "flare"
-    elif along >= -1.2 or rwy_agl <= 350.0:
+    elif along >= -1.2 or wheel_agl <= 350.0:
         phase = "short_final"
     else:
         phase = "final_approach"
@@ -240,4 +245,5 @@ def compute_omal_rwy01_landing_guidance(
         gp_alt_msl_ft=gp_alt,
         gp_error_ft=gp_err,
         rwy_agl_ft=rwy_agl,
+        wheel_agl_ft=wheel_agl,
     )

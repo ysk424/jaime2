@@ -194,10 +194,11 @@ def build_prompt_text(
         )
     elif stage == 6:
         rule_line = (
-            " 4-axis + flaps + brakes landing on OMAL RWY01 (869ft MSL, true hdg 007). "
-            "To slow down for flaps, CUT throttle to IDLE AND HOLD LEVEL PITCH (0 to +2 deg) — DO NOT pitch nose down while slowing or drag drops and speed won't bleed! "
-            "Use explicit notches: command flap_1 first (takes ~2s to extend), then flap_2, then flap_3 on short final; once flaps extend you can descend steadily at ~60kt. "
-            "Flare gently below ~30ft rwyAGL: throttle idle, ease nose up softly without ballooning. "
+            " 4-axis + flaps + brakes landing on OMAL RWY01 (true hdg 007). "
+            "Use wheelAGL (height of tires above actual runway surface, 0ft=touchdown) for flare timing! "
+            "To slow down for flaps, CUT throttle to IDLE AND HOLD LEVEL PITCH (0 to +2 deg). "
+            "Deploy flap_1 -> flap_2 -> flap_3 steadily (~60kt approach on 3-deg path). "
+            "FLARE (wheelAGL <= 35ft): throttle to IDLE and HOLD FIRM nose-up pull (+5 to +8 deg pitch) to arrest sink rate from -500fpm down to -100..-200fpm BEFORE wheels touch — do NOT relax pitch back to neutral early! "
             "Rollout (on_gnd=1): throttle idle, RUDDER for rwyErr near 0, apply brakes until stopped."
         )
     elif has_image:
@@ -295,8 +296,8 @@ def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, A
             "pitch_cmd": {
                 "type": "choice",
                 "instructions": (
-                    "Choose elevator position: when decelerating at idle throttle to reach flap speed, HOLD LEVEL (0 to +2 deg) — "
-                    "never push nose down to decelerate; once flaps are out, descend steadily (~60kt) on the 3-deg path; below 30ft rwyAGL flare gently; on ground center."
+                    "Choose elevator position: when slowing at idle for flaps hold level (0 to +2 deg); with flaps out descend steadily (~60kt); "
+                    "in FLARE (wheelAGL <= 35ft) pull firmly and HOLD nose up (+5 to +8 deg) until sink rate softens to -100..-200fpm — do NOT release pitch early or touchdown will be hard; on ground center."
                 ),
                 "criteria": PITCH_CRITERIA,
             },

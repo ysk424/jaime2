@@ -26,13 +26,19 @@ def test_parse_stage_landing_aliases_and_key_6() -> None:
 
 
 def test_stage_cd_image_policy_caps_rate_below_400ft() -> None:
+    # In final flare (< 60 ft AGL airborne), skip images so RTT stays ~200 ms.
     assert not should_send_image(
-        stage=6, image_mode="adaptive", now_t_s=0.3, last_image_t_s=0.0,
+        stage=6, image_mode="adaptive", now_t_s=5.0, last_image_t_s=0.0,
+        adaptive_interval_s=2.0, last_terrain_prob=None, interrupt_reason=None,
+        on_ground=False, agl_ft=25.0,
+    )
+    assert not should_send_image(
+        stage=6, image_mode="adaptive", now_t_s=0.5, last_image_t_s=0.0,
         adaptive_interval_s=2.0, last_terrain_prob=None, interrupt_reason=None,
         on_ground=False, agl_ft=120.0,
     )
     assert should_send_image(
-        stage=6, image_mode="adaptive", now_t_s=0.7, last_image_t_s=0.0,
+        stage=6, image_mode="adaptive", now_t_s=0.9, last_image_t_s=0.0,
         adaptive_interval_s=2.0, last_terrain_prob=None, interrupt_reason=None,
         on_ground=False, agl_ft=120.0,
     )

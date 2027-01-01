@@ -79,11 +79,12 @@ def should_send_image(
             return True
         return (now_t_s - last_image_t_s) >= adaptive_interval_s
     if stage == 6:
-        # On final/flare/rollout, send forward view at most every ~0.65 s below 400 ft AGL (prevents RTT spikes),
-        # and every adaptive_interval_s above 400 ft AGL.
+        # Below 60 ft AGL (flare/touchdown), drop images so RTT stays ~200 ms for tight surface-height flare control.
+        if not on_ground and agl_ft is not None and agl_ft < 60.0:
+            return False
         if interrupt_reason is not None:
             return True
-        min_img_gap = 0.65 if (on_ground or (agl_ft is not None and agl_ft < 400.0)) else adaptive_interval_s
+        min_img_gap = 0.85 if (on_ground or (agl_ft is not None and agl_ft < 400.0)) else adaptive_interval_s
         return (now_t_s - last_image_t_s) >= min_img_gap
     if interrupt_reason is not None:
         return True
@@ -217,6 +218,7 @@ class Jaime2StudentPilot:
                 alt_msl_ft=snap.alt_msl_ft,
                 on_ground=snap.on_ground,
                 gs_kt=snap.gs_kt,
+                agl_ft=snap.agl_ft,
             )
             return lnd.format_compact(), None, None, lnd
         return None, None, None, None
@@ -348,6 +350,7 @@ class Jaime2StudentPilot:
                 alt_msl_ft=snap.alt_msl_ft,
                 on_ground=True,
                 gs_kt=snap.gs_kt,
+                agl_ft=snap.agl_ft,
             )
             self.recorder.record_event(
                 "touchdown",
@@ -504,7 +507,7 @@ class Jaime2StudentPilot:
                 f" {nav.phase} D={nav.dist_to_thr_nm:.1f}NM turn={nav.heading_error_deg:+.0f} X={nav.cross_track_nm:+.2f} dA={nav.alt_error_ft:+.0f}"
                 if nav is not None
                 else (
-                    f" {lnd.phase} along={lnd.along_track_nm:+.2f} X={lnd.cross_track_nm:+.2f} gp={lnd.gp_error_ft:+.0f} rAGL={lnd.rwy_agl_ft:.0f}"
+                    f" {lnd.phase} along={lnd.along_track_nm:+.2f} X={lnd.cross_track_nm:+.2f} gp={lnd.gp_error_ft:+.0f} wAGL={lnd.wheel_agl_ft:.0f}"
                     if lnd is not None
                     else ""
                 )
@@ -535,6 +538,7 @@ class Jaime2StudentPilot:
                         "gp_alt_msl_ft": round(lnd.gp_alt_msl_ft, 0),
                         "gp_error_ft": round(lnd.gp_error_ft, 0),
                         "rwy_agl_ft": round(lnd.rwy_agl_ft, 0),
+                        "wheel_agl_ft": round(lnd.wheel_agl_ft, 0),
                     }
                     if lnd is not None
                     else None
