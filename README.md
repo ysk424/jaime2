@@ -2,6 +2,8 @@
 
 **Microsoft Flight Simulator（MSFS）の空間に生きるヒューマノイド・パイロット。**
 
+- **🎥 YouTube Demo（自律ソロフライト全編）**: https://youtu.be/dORhf9L_keI
+
 JAIME2 は、音声副操縦士（PM: Pilot Monitoring）である [`jaime`](../jaime) とは **完全に分離して設計された、操縦（PF: Pilot Flying）専用のプロジェクト** です。
 
 金属のボディはありません。それでも、MSFS の空という空間の中で、自分の目で前を見て、計器の揺れを感じ、機体の癖を経験から覚え、機長のそばで少しずつ飛べるようになっていく **「Jaime という存在」** を作ります。
@@ -121,6 +123,8 @@ Microsoft Flight Simulator 2024 の **KLXV（Leadville・標高約 10,000 ft 超
 ---
 
 ## English Summary
+
+- **🎥 Watch the full autonomous solo flight**: https://youtu.be/dORhf9L_keI
 
 **JAIME2** is a standalone MIT-licensed humanoid pilot-flying (PF) experiment for **Microsoft Flight Simulator 2024**, powered by the **Gemini Decisions API (`gemini-decision-2`)** — flying the **joystick, throttle, and rudder like a human pilot** with **zero output tokens**, **no fixed-gain PID loops**, and **no G1000/G3000/AP/radar dependencies**.
 

@@ -108,6 +108,7 @@ MSFS 2024 における JAIME2 の **決め打ち・短距離ソロフライト�
 
 ## Stage E（通し自律ソロフライト）実測結果 — 達成！
 
+- **動画（YouTube 公開）**：https://youtu.be/dORhf9L_keI
 - **起動コマンド**：`./start.ps1 --solo`（MOZA Button `25` を一度入れるだけで Stage 4 → 5 → 6 自動遷移＋事前録音英語コパイロット音声再生）
 - **ログ**：`jaime2_20270101_134728.jsonl`（YouTube 公開録画フライト）
 - **主要結果**：
