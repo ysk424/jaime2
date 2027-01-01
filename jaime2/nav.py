@@ -7,10 +7,10 @@ import math
 
 EARTH_RADIUS_NM = 3440.065
 
-# OMAL (Al Ain International Airport) RWY 01 from OurAirports runway data.
+# OMAL (Al Ain International Airport) RWY 01 (MSFS 2024 measured threshold ~852 ft MSL; OurAirports lists 869 ft).
 OMAL_RWY01_LAT_DEG = 24.243799209594727
 OMAL_RWY01_LON_DEG = 55.60660171508789
-OMAL_RWY01_ELEV_FT = 869.0
+OMAL_RWY01_ELEV_FT = 852.0
 OMAL_RWY01_TRUE_HDG_DEG = 7.0
 OMAL_RWY01_FINAL_GATE_NM = 4.0
 GLIDE_SLOPE_FT_PER_NM = 318.0  # ~3.0 degree glide path

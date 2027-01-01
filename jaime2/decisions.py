@@ -194,14 +194,17 @@ def build_prompt_text(
         )
     elif stage == 6:
         rule_line = (
-            " 4-axis + flaps + brakes landing on OMAL RWY01 (true hdg 007, half-width ~74ft). Goal: CENTERLINE (|XTRK|<40ft!) + butter touchdown (-50..-130 fpm, wings level). "
+            " 4-axis + flaps + brakes landing on OMAL RWY01 (true hdg 007, half-width ~74ft, aim point +0.15NM past threshold). "
+            "Goal: TOUCHDOWN ZONE (along=+0.10..+0.35NM, |XTRK|<40ft!) + butter touchdown (-60..-160 fpm, wings level). "
             "Slow at IDLE with LEVEL pitch (0..+2 deg) for flap_1->flap_2->flap_3. "
-            "Short final (<350ft down to 15ft wheelAGL): stay DEAD ON centerline (follow turn= gently toward 0ft XTRK!), ~60-64kt, steady VS -300..-400fpm. "
-            "ANTI-OSCILLATION (CRITICAL!): "
-            "(A) Keep CALM, steady power (~40-65% with full flaps) — NEVER surge throttle to 80-95% or chop it below 25% above 15ft! Big power swings create lift spikes and cause the next -600fpm drop. "
-            "(B) If VS briefly slows to -50..-180fpm above 15ft, DO NOT push nose below +1 deg — hold +1..+3 deg pitch and use only gentle slight_down power so you settle smoothly! "
-            "COMMITTED LANDING (<=12-15ft wheelAGL, SKIM_IDLE): "
-            "CUT throttle straight to IDLE, NEVER add power back, and focus 100% on HOLDING +2..+4 deg pitch calmly until mains touch softly! "
+            "GLIDEPATH TRACKING (CRITICAL — do NOT fly +250ft parallel above the slope!): "
+            "Drive gpErr back toward 0 ft before crossing the threshold! "
+            "If gpErr > +40ft (TOO HIGH, while wheelAGL > 50ft): descend steeper at VS -450..-580 fpm with lower steady power (~32-45%) until gpErr is near 0 ft! "
+            "If gpErr < -40ft (too low): flatten to VS -200..-280 fpm with ~55-68% power. "
+            "When |gpErr| <= 40ft (on slope): hold calm ~60-64kt, VS -300..-380fpm (~45-60% power). "
+            "ANTI-OSCILLATION: use smooth steady throttle steps (NO 0%<->95% pumping!). "
+            "COMMITTED LANDING (<=15ft wheelAGL, SKIM_IDLE): "
+            "CUT throttle straight to IDLE and focus 100% on gently HOLDING +2.5..+4.0 deg pitch until mains kiss down softly! "
             "If still airborne after ~4.5s at idle (RETRACT_FLAPS_TO_SETTLE!), set flaps_cmd='up'. "
             "Rollout (on_gnd=1): throttle idle, RUDDER straight, apply brakes until stopped."
         )
@@ -306,17 +309,18 @@ def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, A
             "pitch_cmd": {
                 "type": "choice",
                 "instructions": (
-                    "Choose elevator position: when slowing for flaps hold level (0..+2 deg); on short final hold +1..+3 deg pitch for steady -300..-400 fpm "
-                    "(if VS briefly flattens to -50..-180 fpm, do NOT push nose below +1 deg — just use 'center'!); "
-                    "below 15ft wheelAGL (SKIM_IDLE) PRIORITY #1 IS ATTITUDE HOLD: calmly hold +2..+4 deg pitch (stop pulling past +5 deg); on ground center."
+                    "Choose elevator position: when slowing for flaps hold level (0..+2 deg); on approach/short final (>15ft) track gpErr->0ft "
+                    "(if gpErr > +40ft allow steeper -450..-580 fpm descent; if on slope hold +1..+3 deg for -300..-380 fpm; if VS flattens above slope do NOT hold nose high); "
+                    "below 15ft wheelAGL (SKIM_IDLE) gently raise and HOLD +2.5..+4.0 deg pitch (stop pulling past +5 deg) for a soft touchdown; on ground center."
                 ),
                 "criteria": PITCH_CRITERIA,
             },
             "throttle_delta": {
                 "type": "choice",
                 "instructions": (
-                    "Choose throttle adjustment: CUT to idle while level to slow for flaps; on short final (>15ft) make only TINY adjustments ('hold'/'slight_up'/'slight_down') to keep calm ~40-65% power — NEVER use 'add' to 80-95% or chop below 25%! "
-                    "Once <=12-15ft wheelAGL (SKIM_IDLE), CUT straight to IDLE and COMMIT — NEVER add power back! Hold idle in rollout."
+                    "Choose throttle adjustment: CUT to idle while level to slow for flaps; on approach (>15ft) track gpErr->0ft smoothly "
+                    "(if gpErr > +40ft ease down to steady ~32-45% power; if on slope keep steady ~45-60%; if gpErr < -40ft ~55-68% — NEVER surge to 85-95% or chop below 25%!); "
+                    "once <=15ft wheelAGL (SKIM_IDLE), CUT straight to IDLE and COMMIT — NEVER add power back! Hold idle in rollout."
                 ),
                 "criteria": THROTTLE_CRITERIA,
             },
