@@ -227,6 +227,7 @@ def compute_omal_rwy01_landing_guidance(
 
     # Once actually past the threshold, treat altitude above the runway surface (wheel_agl) as truth
     # so the aircraft never floats down the entire 4,000 m runway chasing MSL threshold offsets.
+    # Also note when sink rate is already gentle vs excessive.
     if along >= 0.0 and not on_ground:
         gp_err = wheel_agl
 
@@ -234,7 +235,7 @@ def compute_omal_rwy01_landing_guidance(
         phase = "stopped"
     elif on_ground:
         phase = "rollout"
-    elif wheel_agl <= 25.0 and along >= -0.35:
+    elif wheel_agl <= 40.0 and along >= -0.35:
         phase = "flare"
     elif along >= -1.2 or wheel_agl <= 350.0:
         phase = "short_final"

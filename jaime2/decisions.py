@@ -137,9 +137,9 @@ BRAKE_CMD_CRITERIA: dict[str, str] = {
     "firm": "Firm wheel braking on runway rollout to slow down decisively and stop.",
 }
 LANDING_PHASE_CRITERIA: dict[str, str] = {
-    "final_approach": "On approach above ~350 ft wheelAGL; line up with centerline, follow 3-deg glide path, ~65 kt with flaps.",
-    "short_final": "Below ~350 ft down to ~25 ft wheelAGL; keep centerline tight, steady descent (~60-64 kt). If OVER_RUNWAY_LAND_NOW, reduce power and continue descending smoothly to touch down.",
-    "flare": "Below ~25 ft wheelAGL over runway; throttle to idle, gently hold +4 to +6 deg pitch (do NOT over-rotate past +8 deg or float/balloon!) until soft touchdown at -100..-200 fpm.",
+    "final_approach": "Above ~350 ft wheelAGL; align centerline, 3-deg path, ~65 kt with flaps, sink rate ~-300..-450 fpm.",
+    "short_final": "350 ft down to ~40 ft wheelAGL; keep centerline tight, ~60-64 kt, stabilized sink rate -300..-420 fpm (NEVER dive steeper than -500 fpm with nose down!).",
+    "flare": "Below ~40 ft wheelAGL over runway; 2-step smooth grease landing: first arrest sink rate to -150..-250 fpm while raising nose to +3..+5 deg (40->15 ft), then hold throttle idle and +4..+6 deg pitch for a feather-soft touchdown (-60..-150 fpm).",
     "rollout": "On ground after touchdown; throttle idle, hold runway heading with rudder, apply brakes to decelerate.",
     "stopped": "On ground and nearly stopped (<5 kt); hold throttle idle and brakes.",
 }
@@ -194,10 +194,11 @@ def build_prompt_text(
         )
     elif stage == 6:
         rule_line = (
-            " 4-axis + flaps + brakes landing on OMAL RWY01 (true hdg 007). "
-            "Use wheelAGL (0ft=touchdown) for flare! Slow at IDLE with LEVEL pitch to deploy flap_1->flap_2->flap_3 (~60-64kt approach). "
-            "If OVER_RUNWAY_LAND_NOW, do NOT fly level over the runway — gently lower power and descend onto the runway immediately! "
-            "FLARE (wheelAGL <= 25ft): ease throttle to IDLE and hold gentle +4 to +6 deg pitch (NEVER pull past +8 deg or you will balloon, stall at ~48kt, and slam down!). "
+            " 4-axis + flaps + brakes landing on OMAL RWY01 (true hdg 007). Goal: airline-smooth greased touchdown (-60 to -150 fpm, centerline, wings level). "
+            "Slow at IDLE with LEVEL pitch (0..+2 deg) for flap_1->flap_2->flap_3. "
+            "Short final (<350ft wheelAGL): STABILIZED ~60-64kt, VS -300..-420fpm (if VS steeper than -450fpm, raise nose and keep gentle power — NEVER let nose drop below 0 deg or dive at -700..-850fpm!). "
+            "OVER_RUNWAY_LAND_NOW means don't float level forever, NOT dive at idle. "
+            "FLARE (wheelAGL <= 40ft): smoothly arrest sink rate FIRST (40->15ft: raise nose +3..+5deg, ease throttle toward idle), then hold +4..+6deg pitch at idle (do NOT balloon past +7deg) to grease the wheels on at -60..-150fpm. "
             "Rollout (on_gnd=1): throttle idle, RUDDER straight, apply brakes until stopped."
         )
     elif has_image:
@@ -295,16 +296,16 @@ def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, A
             "pitch_cmd": {
                 "type": "choice",
                 "instructions": (
-                    "Choose elevator position: when slowing for flaps hold level (0 to +2 deg); if OVER_RUNWAY_LAND_NOW descend steadily to land; "
-                    "in FLARE (wheelAGL <= 25ft) hold gentle +4 to +6 deg pitch (if VS > -150 fpm stop pulling more; avoid ballooning past +8 deg); on ground center."
+                    "Choose elevator position: when slowing for flaps hold level (0..+2 deg); on short final keep stabilized -300..-420 fpm (pull up immediately if VS steeper than -450 fpm); "
+                    "in FLARE (wheelAGL <= 40ft) pull decisively if VS < -300 fpm to round out to +3..+6 deg pitch, then HOLD +4..+6 deg for a feather-soft -60..-150 fpm touchdown (stop pulling more if VS > -80 fpm); on ground center."
                 ),
                 "criteria": PITCH_CRITERIA,
             },
             "throttle_delta": {
                 "type": "choice",
                 "instructions": (
-                    "Choose throttle adjustment: CUT to idle while level to slow for flaps; ~60-64kt on short final; "
-                    "if OVER_RUNWAY_LAND_NOW reduce throttle steadily so you settle onto the runway; idle in flare and rollout."
+                    "Choose throttle adjustment: CUT to idle while level to slow for flaps; on short final keep enough power for ~60-64kt and VS -300..-420fpm (do NOT drop to idle above 30ft wheelAGL if VS is already steep!); "
+                    "in flare (wheelAGL <= 30ft) ease smoothly to idle; hold idle in rollout."
                 ),
                 "criteria": THROTTLE_CRITERIA,
             },
