@@ -123,10 +123,12 @@ TAKEOFF_INTERVAL_CRITERIA: dict[str, str] = {
 
 FLAPS_CMD_CRITERIA: dict[str, str] = {
     "hold": "Keep current flap setting.",
-    "up": "Retract flaps completely (0%) once safely airborne and accelerating/climbing (e.g., positive climb, IAS>=65-70kt, AGL>=150-300ft).",
-    "step_down": "Extend flaps one notch (e.g., set takeoff flaps #1 before/during slow ground roll if flaps are 0%).",
-    "step_up": "Retract flaps one notch gradually.",
+    "up": "Retract flaps completely (0% / #0) once safely airborne and climbing (IAS>=65-70kt, AGL>=150-300ft).",
+    "flap_1": "Set FLAP 1 (#1 / 33%, ~10 deg) for takeoff or initial approach (takes ~2s to deploy).",
+    "flap_2": "Set FLAP 2 (#2 / 67%, ~20 deg) for approach deceleration.",
+    "flap_3": "Set FLAP 3 (#3 / 100%, ~30 deg full flaps) for short final landing.",
 }
+VALID_FLAP_CMDS: tuple[str, ...] = ("hold", "up", "flap_1", "flap_2", "flap_3", "step_up", "step_down")
 
 
 BRAKE_CMD_CRITERIA: dict[str, str] = {
@@ -194,7 +196,7 @@ def build_prompt_text(
         rule_line = (
             " 4-axis + flaps + brakes landing on OMAL RWY01 (869ft MSL, true hdg 007). "
             "To slow down for flaps, CUT throttle to IDLE AND HOLD LEVEL PITCH (0 to +2 deg) — DO NOT pitch nose down while slowing or drag drops and speed won't bleed! "
-            "Once flaps extend (#1/#2/#3), restore power promptly; with flaps deployed you can descend steadily at ~60kt. "
+            "Use explicit notches: command flap_1 first (takes ~2s to extend), then flap_2, then flap_3 on short final; once flaps extend you can descend steadily at ~60kt. "
             "Flare gently below ~30ft rwyAGL: throttle idle, ease nose up softly without ballooning. "
             "Rollout (on_gnd=1): throttle idle, RUDDER for rwyErr near 0, apply brakes until stopped."
         )
@@ -313,11 +315,12 @@ def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, A
             },
             "flaps_cmd": {
                 "type": "choice",
-                "instructions": "Choose flap setting for landing: extend step_down gradually (#1/#2 on final, full #3 on short final) so speed slows toward ~65-70kt; hold once extended or on ground.",
+                "instructions": "Choose explicit flap notch for landing: flap_1 first (wait ~2s for physical extension), then flap_2 on final, flap_3 on short final so you descend steadily at ~60kt; hold once set or on ground.",
                 "criteria": {
-                    "hold": "Keep current flap setting (already enough flaps for this phase or on ground).",
-                    "step_down": "Extend flaps one notch (toward full landing flaps) while airborne on final/short final.",
-                    "step_up": "Retract one notch only if unexpectedly slow with too much drag.",
+                    "hold": "Keep current flap setting (already at target notch, waiting ~2s for extension, or on ground).",
+                    "flap_1": "Set FLAP 1 (#1 / 33%) as first landing notch.",
+                    "flap_2": "Set FLAP 2 (#2 / 67%) after FLAP 1 has extended.",
+                    "flap_3": "Set FLAP 3 (#3 / 100% full) on short final.",
                     "up": "Retract flaps completely only for a go-around.",
                 },
             },
@@ -512,7 +515,7 @@ def parse_decision_response(
         else:
             fp = _extract_choice_probs(flap_ans)
             cand = max(fp, key=fp.__getitem__) if fp else "hold"
-        if cand in ("hold", "up", "step_up", "step_down"):
+        if cand in VALID_FLAP_CMDS:
             flaps_cmd = cand
 
     landing_phase: str | None = None
@@ -674,7 +677,7 @@ class MockDecisionClient:
                 pitch_probs = {"center": 0.90, "slight_pull": 0.10}
                 interval_probs = {"0.3s": 0.90, "1.0s": 0.10}
                 thr_probs = {"add": 0.95, "hold": 0.05}
-                flaps_cmd = "step_down" if snapshot.flaps_index == 0 else "hold"
+                flaps_cmd = "flap_1" if snapshot.flaps_index == 0 else "hold"
             elif snapshot.on_ground or snapshot.agl_ft < 50.0:
                 phase = "rotate"
                 pitch_probs = {"pull": 0.70, "slight_pull": 0.30}
@@ -806,8 +809,16 @@ class MockDecisionClient:
                 pitch_probs = {"slight_push": 0.45, "center": 0.40, "slight_pull": 0.15}
                 brk_cmd = "none"
                 interval_probs = {"0.3s": 0.8, "1.0s": 0.2} if l_phase == "short_final" else {"1.0s": 0.85, "2.5s": 0.15}
-            target_flaps = 3 if (not snapshot.on_ground and snapshot.agl_ft <= 350.0) else (2 if not snapshot.on_ground else snapshot.flaps_index)
-            lnd_flaps = "step_down" if (not snapshot.on_ground and snapshot.flaps_index < target_flaps) else "hold"
+            if snapshot.on_ground:
+                lnd_flaps = "hold"
+            elif snapshot.flaps_index == 0:
+                lnd_flaps = "flap_1"
+            elif snapshot.flaps_index == 1:
+                lnd_flaps = "flap_2"
+            elif snapshot.agl_ft <= 350.0 and snapshot.flaps_index < 3:
+                lnd_flaps = "flap_3"
+            else:
+                lnd_flaps = "hold"
             fake_lnd = {
                 "answers": {
                     "roll_cmd": {"type": "choice", "probabilities": {"center": 0.9, "slight_left": 0.05, "slight_right": 0.05}},

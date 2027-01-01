@@ -472,9 +472,16 @@ class Jaime2StudentPilot:
             if self.config.stage == 6 and snap.on_ground and decision.brake_cmd in ("light", "firm"):
                 self.sim_io.apply_brakes(decision.brake_cmd)
                 self.recorder.record_event("brake", t_s, level=decision.brake_cmd, gs_kt=round(snap.gs_kt, 1))
-            if decision.flaps_cmd != "hold" and (t_s - self._last_flap_t) >= 1.2:
+            if decision.flaps_cmd != "hold" and (t_s - self._last_flap_t) >= 2.5:
+                flap_target_map = {"up": 0, "flap_1": 1, "flap_2": 2, "flap_3": 3}
                 should_send_flap = True
-                if decision.flaps_cmd in ("up", "step_up") and snap.flaps_index <= 0:
+                if decision.flaps_cmd in flap_target_map:
+                    tgt_idx = flap_target_map[decision.flaps_cmd]
+                    if snap.flaps_index == tgt_idx:
+                        should_send_flap = False
+                    elif self.config.stage == 6 and snap.on_ground and tgt_idx > snap.flaps_index:
+                        should_send_flap = False
+                elif decision.flaps_cmd in ("up", "step_up") and snap.flaps_index <= 0:
                     should_send_flap = False
                 elif decision.flaps_cmd == "step_down" and (snap.flaps_pct >= 99.0 or (self.config.stage == 6 and snap.on_ground)):
                     should_send_flap = False

@@ -98,11 +98,11 @@ def test_brakes_never_fire_airborne_and_fire_on_ground_rollout(tmp_path) -> None
     )
     pilot = Jaime2StudentPilot(cfg, sim_io=sim, decision_client=MockDecisionClient(), clock_fn=lambda: now[0])
 
-    # Airborne -> brakes MUST NOT fire, flaps extend on final approach.
+    # Airborne -> brakes MUST NOT fire, flaps deploy explicitly to flap_1 first.
     _, dec_air = pilot.step_once()
     assert dec_air is not None
     assert sim.brake_events == []
-    assert sim.flap_events == ["step_down"]
+    assert sim.flap_events == ["flap_1"]
     assert sim.flaps_index == 1
 
     # Touchdown -> logs touchdown and applies brakes on ground rollout.

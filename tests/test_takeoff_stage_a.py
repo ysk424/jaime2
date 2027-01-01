@@ -82,7 +82,7 @@ def test_stage_a_takeoff_questions_and_reference_capture(tmp_path) -> None:
     assert pilot._takeoff_rwy_hdg == pytest.approx(152.0)
     assert pilot._takeoff_field_elev_ft == pytest.approx(860.0)
     assert dec.target_command.throttle > 0.05
-    assert sim.flap_events == ["step_down"]
+    assert sim.flap_events == ["flap_1"]
     assert sim.flaps_index == 1
 
     # Simulate slight right drift on runway -> MockDecisionClient commands left rudder.
@@ -94,7 +94,7 @@ def test_stage_a_takeoff_questions_and_reference_capture(tmp_path) -> None:
     assert dec_drift.target_command.rudder < 0.0
 
     # Climb safely (after flap debounce window) -> Decision 2 retracts flaps back to 0.
-    now[0] = 2.0
+    now[0] = 3.0
     sim.on_ground = False
     sim.agl_ft = 280.0
     sim.ias_kt = 78.0
@@ -103,5 +103,5 @@ def test_stage_a_takeoff_questions_and_reference_capture(tmp_path) -> None:
     assert dec2 is not None
     assert dec2.flaps_cmd == "up"
     assert sim.flaps_index == 0
-    assert sim.flap_events == ["step_down", "up"]
+    assert sim.flap_events == ["flap_1", "up"]
     pilot.recorder.close()

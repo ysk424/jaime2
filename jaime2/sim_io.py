@@ -22,8 +22,18 @@ class SimIO(Protocol):
 
 _FLAP_EVENTS: dict[str, str] = {
     "up": "FLAPS_UP",
+    "flap_1": "FLAPS_1",
+    "flap_2": "FLAPS_2",
+    "flap_3": "FLAPS_3",
     "step_up": "FLAPS_DECR",
     "step_down": "FLAPS_INCR",
+}
+
+FLAP_TARGET_INDEX: dict[str, int] = {
+    "up": 0,
+    "flap_1": 1,
+    "flap_2": 2,
+    "flap_3": 3,
 }
 
 
@@ -65,18 +75,17 @@ class SimConnectIO:
         flap_hash = self._get_flap_input_event_hash()
         if flap_hash is not None:
             try:
-                if action == "up":
-                    val = 0.0
+                if action in FLAP_TARGET_INDEX:
+                    target_idx = FLAP_TARGET_INDEX[action]
                 elif action == "step_down":
                     target_idx = min(3, int(current_index) + 1)
-                    val = float(round(16384.0 * target_idx / 3.0))
                 elif action == "step_up":
                     target_idx = max(0, int(current_index) - 1)
-                    val = float(round(16384.0 * target_idx / 3.0))
                 else:
                     return {"via": "noop", "action": action}
+                val = float(round(16384.0 * target_idx / 3.0))
                 self._sc.set_input_event(flap_hash, val)
-                return {"via": "HANDLING_FLAPS", "value": int(val)}
+                return {"via": "HANDLING_FLAPS", "target_index": target_idx, "value": int(val)}
             except Exception as exc:
                 return {"via": "HANDLING_FLAPS_ERR", "error": str(exc)}
 
@@ -88,14 +97,8 @@ class SimConnectIO:
             self._sc.send_event("FLAPS_UP", 0)
             self._sc.send_event("FLAPS_SET", 0)
             return {"via": "FLAPS_UP+SET", "value": 0}
-        if action == "step_up":
-            self._sc.send_event("FLAPS_DECR", 0)
-            return {"via": "FLAPS_DECR"}
-        if action == "step_down":
-            self._sc.send_event("FLAPS_INCR", 0)
-            return {"via": "FLAPS_INCR"}
-        event_name = _FLAP_EVENTS.get(action)
-        if event_name is not None:
+        if action in _FLAP_EVENTS:
+            event_name = _FLAP_EVENTS[action]
             self._sc.send_event(event_name, 0)
             return {"via": event_name}
         return {"via": "noop", "action": action}
@@ -247,10 +250,10 @@ class MockSimIO:
 
     def set_flaps(self, action: str, *, current_index: int = 0) -> dict[str, object]:
         _ = current_index
-        if action == "up":
-            self.flaps_index = 0
-            self.flap_events.append("up")
-            return {"via": "mock", "target_index": 0}
+        if action in FLAP_TARGET_INDEX:
+            self.flaps_index = FLAP_TARGET_INDEX[action]
+            self.flap_events.append(action)
+            return {"via": "mock", "target_index": self.flaps_index}
         elif action == "step_up":
             self.flaps_index = max(0, self.flaps_index - 1)
             self.flap_events.append("step_up")
