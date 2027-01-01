@@ -168,6 +168,12 @@ def build_prompt_text(
             "- means drifted LEFT -> apply RIGHT rudder), keep wings level with ailerons, rotate smoothly ~55-60kt (pitch ~6-8deg), "
             "retract flaps once safely airborne and climbing (IAS>=65-70kt, AGL>=150-300ft)."
         )
+    elif stage == 5:
+        rule_line = (
+            " 3-axis telemetry nav to OMAL RWY01 final gate (4NM out, ~2140ft MSL, true hdg 007). "
+            "Follow turn=tgtBRG-hdg (+ turn RIGHT, - turn LEFT), hold target altitude (altErr=alt-tgtALT: + too high, - too low), "
+            "cruise smoothly ~85-100kt (slow toward 75-85kt when aligning final)."
+        )
     elif has_image:
         rule_line = (
             " 3-axis only (T/R/P), smooth human flying, no autopilot. "
@@ -223,6 +229,29 @@ def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, A
                 "type": "choice",
                 "instructions": "Choose flap action based on FLP% and takeoff phase (retract once safely climbing).",
                 "criteria": FLAPS_CMD_CRITERIA,
+            },
+        }
+    if stage == 5:
+        return {
+            "roll_cmd": {
+                "type": "choice",
+                "instructions": "Choose aileron position to turn smoothly toward tgtBRG (turn > 0 -> RIGHT bank, turn < 0 -> LEFT bank, near 0 -> wings level; max ~20-25deg bank).",
+                "criteria": ROLL_CRITERIA,
+            },
+            "pitch_cmd": {
+                "type": "choice",
+                "instructions": "Choose elevator position to reach/hold tgtALT smoothly (altErr < 0 -> slightly nose up, altErr > 0 -> slightly nose down).",
+                "criteria": PITCH_CRITERIA,
+            },
+            "throttle_delta": {
+                "type": "choice",
+                "instructions": "Choose throttle adjustment for smooth cruise (~85-100kt enroute, ~75-85kt aligning final).",
+                "criteria": THROTTLE_CRITERIA,
+            },
+            "next_check_in": {
+                "type": "choice",
+                "instructions": "Prefer 2.5-4.0s when tracking steadily enroute; use 1.0s while turning strongly or aligning final.",
+                "criteria": INTERVAL_CRITERIA,
             },
         }
 
@@ -473,7 +502,7 @@ class GeminiDecisionClient:
             has_image=vision is not None,
             takeoff_context=takeoff_context,
         )
-        questions = build_questions(stage, include_terrain=(stage != 4 and vision is not None))
+        questions = build_questions(stage, include_terrain=(stage not in (4, 5) and vision is not None))
         payload = build_decisions_payload(
             model=self.model,
             prompt_text=prompt_text,
@@ -589,6 +618,65 @@ class MockDecisionClient:
                 max_interval_s=self.max_interval_s,
                 used_image=vision is not None,
                 image_framing=vision.framing if vision is not None else None,
+                is_mock=True,
+            )
+
+        if stage == 5:
+            turn_err = 0.0
+            alt_err = 0.0
+            if takeoff_context:
+                for tok in takeoff_context.split():
+                    if tok.startswith("turn="):
+                        try:
+                            turn_err = float(tok.split("=", 1)[1].replace("deg", ""))
+                        except ValueError:
+                            pass
+                    elif tok.startswith("altErr="):
+                        try:
+                            alt_err = float(tok.split("=", 1)[1].replace("ft", ""))
+                        except ValueError:
+                            pass
+            bank_target = max(-22.0, min(22.0, turn_err * 0.6))
+            b_diff = bank_target - snapshot.bank_deg
+            if abs(b_diff) < 3.0:
+                roll_probs = {"center": 0.85, "slight_left": 0.075, "slight_right": 0.075}
+            elif b_diff > 10.0:
+                roll_probs = {"right": 0.70, "slight_right": 0.25, "center": 0.05}
+            elif b_diff > 0.0:
+                roll_probs = {"slight_right": 0.75, "center": 0.25}
+            elif b_diff < -10.0:
+                roll_probs = {"left": 0.70, "slight_left": 0.25, "center": 0.05}
+            else:
+                roll_probs = {"slight_left": 0.75, "center": 0.25}
+
+            p_target = max(-5.0, min(5.0, -alt_err * 0.015))
+            p_diff = p_target - snapshot.pitch_deg
+            if abs(p_diff) < 1.2:
+                pitch_probs = {"center": 0.85, "slight_pull": 0.075, "slight_push": 0.075}
+            elif p_diff > 0.0:
+                pitch_probs = {"slight_pull": 0.75, "pull": 0.15, "center": 0.10}
+            else:
+                pitch_probs = {"slight_push": 0.75, "push": 0.15, "center": 0.10}
+
+            thr_probs = {"hold": 0.85, "slight_up": 0.15} if snapshot.ias_kt < 88.0 else {"hold": 0.85, "slight_down": 0.15}
+            interval_probs = {"1.0s": 0.75, "2.5s": 0.25} if abs(turn_err) > 12.0 else {"2.5s": 0.65, "4.0s": 0.25, "1.0s": 0.10}
+            fake_nav = {
+                "answers": {
+                    "roll_cmd": {"type": "choice", "probabilities": roll_probs},
+                    "pitch_cmd": {"type": "choice", "probabilities": pitch_probs},
+                    "throttle_delta": {"type": "choice", "probabilities": thr_probs},
+                    "next_check_in": {"type": "choice", "probabilities": interval_probs},
+                },
+                "usageMetadata": {"total_input_tokens": 260, "total_output_tokens": 0},
+            }
+            return parse_decision_response(
+                fake_nav,
+                current_throttle=clamp(snapshot.throttle_pct / 100.0, 0.0, 1.0),
+                rtt_ms=1.0,
+                min_interval_s=self.min_interval_s,
+                max_interval_s=self.max_interval_s,
+                used_image=False,
+                image_framing=None,
                 is_mock=True,
             )
 

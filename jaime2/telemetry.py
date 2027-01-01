@@ -13,6 +13,8 @@ from .control import AxisCommand
 # Zero G1000 / G3000 / AP / FMS / terrain radar dependencies.
 UNIVERSAL_SIMVARS: list[dict[str, str]] = [
     {"name": "TITLE"},
+    {"name": "PLANE LATITUDE", "units": "degrees"},
+    {"name": "PLANE LONGITUDE", "units": "degrees"},
     {"name": "PLANE ALTITUDE", "units": "feet"},
     {"name": "PLANE ALT ABOVE GROUND", "units": "feet"},
     {"name": "AIRSPEED INDICATED", "units": "knots"},
@@ -22,6 +24,7 @@ UNIVERSAL_SIMVARS: list[dict[str, str]] = [
     {"name": "PLANE PITCH DEGREES", "units": "degrees"},
     {"name": "PLANE BANK DEGREES", "units": "degrees"},
     {"name": "PLANE HEADING DEGREES MAGNETIC", "units": "degrees"},
+    {"name": "PLANE HEADING DEGREES TRUE", "units": "degrees"},
     {"name": "ROTATION VELOCITY BODY X", "units": "degrees per second"},
     {"name": "ROTATION VELOCITY BODY Y", "units": "degrees per second"},
     {"name": "ROTATION VELOCITY BODY Z", "units": "degrees per second"},
@@ -65,6 +68,8 @@ class FlightSnapshot:
 
     t_s: float
     aircraft: str = "unknown"
+    lat_deg: float = 0.0
+    lon_deg: float = 0.0
     alt_msl_ft: float = 0.0
     agl_ft: float = 0.0
     ias_kt: float = 0.0
@@ -74,6 +79,7 @@ class FlightSnapshot:
     pitch_deg: float = 0.0
     bank_deg: float = 0.0
     hdg_mag_deg: float = 0.0
+    hdg_true_deg: float = 0.0
     pitch_rate_dps: float = 0.0
     yaw_rate_dps: float = 0.0
     roll_rate_dps: float = 0.0
@@ -121,6 +127,8 @@ class FlightSnapshot:
         return cls(
             t_s=float(t_s),
             aircraft=title_str,
+            lat_deg=_f("PLANE LATITUDE"),
+            lon_deg=_f("PLANE LONGITUDE"),
             alt_msl_ft=_f("PLANE ALTITUDE"),
             agl_ft=_f("PLANE ALT ABOVE GROUND"),
             ias_kt=_f("AIRSPEED INDICATED"),
@@ -130,6 +138,7 @@ class FlightSnapshot:
             pitch_deg=-_f("PLANE PITCH DEGREES"),
             bank_deg=-_f("PLANE BANK DEGREES"),
             hdg_mag_deg=_f("PLANE HEADING DEGREES MAGNETIC") % 360.0,
+            hdg_true_deg=_f("PLANE HEADING DEGREES TRUE", _f("PLANE HEADING DEGREES MAGNETIC")) % 360.0,
             pitch_rate_dps=-_f("ROTATION VELOCITY BODY X"),
             yaw_rate_dps=_f("ROTATION VELOCITY BODY Y"),
             roll_rate_dps=-_f("ROTATION VELOCITY BODY Z"),
@@ -183,6 +192,8 @@ class FlightSnapshot:
         return {
             "t_s": round(self.t_s, 3),
             "aircraft": self.aircraft,
+            "lat_deg": round(self.lat_deg, 6),
+            "lon_deg": round(self.lon_deg, 6),
             "alt_msl_ft": round(self.alt_msl_ft, 1),
             "agl_ft": round(self.agl_ft, 1),
             "ias_kt": round(self.ias_kt, 1),
@@ -192,6 +203,7 @@ class FlightSnapshot:
             "pitch_deg": round(self.pitch_deg, 2),
             "bank_deg": round(self.bank_deg, 2),
             "hdg_mag_deg": round(self.hdg_mag_deg, 1),
+            "hdg_true_deg": round(self.hdg_true_deg, 1),
             "pitch_rate_dps": round(self.pitch_rate_dps, 2),
             "yaw_rate_dps": round(self.yaw_rate_dps, 2),
             "roll_rate_dps": round(self.roll_rate_dps, 2),

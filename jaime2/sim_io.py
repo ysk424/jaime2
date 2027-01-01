@@ -87,8 +87,12 @@ class MockSimIO:
         start_ias_kt: float = 98.0,
         wind_dir_deg: float = 270.0,
         wind_kt: float = 6.0,
+        start_lat_deg: float = 24.32,
+        start_lon_deg: float = 55.55,
     ) -> None:
         self.aircraft = aircraft
+        self.lat_deg = float(start_lat_deg)
+        self.lon_deg = float(start_lon_deg)
         self.alt_msl_ft = float(start_alt_ft)
         self.agl_ft = float(start_agl_ft)
         self.ias_kt = float(start_ias_kt)
@@ -144,6 +148,10 @@ class MockSimIO:
         d_alt = (self.vs_fpm / 60.0) * dt
         self.alt_msl_ft += d_alt
         self.agl_ft += d_alt
+        dist_nm = (self.ias_kt / 3600.0) * dt
+        rad = math.radians(self.hdg_deg)
+        self.lat_deg += (dist_nm * math.cos(rad)) / 60.0
+        self.lon_deg += (dist_nm * math.sin(rad)) / (60.0 * max(0.2, math.cos(math.radians(self.lat_deg))))
         if self.agl_ft <= 0.0:
             self.agl_ft = 0.0
             self.on_ground = True
@@ -154,6 +162,8 @@ class MockSimIO:
         return FlightSnapshot(
             t_s=t_s,
             aircraft=self.aircraft,
+            lat_deg=self.lat_deg,
+            lon_deg=self.lon_deg,
             alt_msl_ft=self.alt_msl_ft,
             agl_ft=self.agl_ft,
             ias_kt=self.ias_kt,
@@ -163,6 +173,7 @@ class MockSimIO:
             pitch_deg=self.pitch_deg,
             bank_deg=self.bank_deg,
             hdg_mag_deg=self.hdg_deg,
+            hdg_true_deg=self.hdg_deg,
             pitch_rate_dps=self.pitch_rate,
             yaw_rate_dps=self.yaw_rate,
             roll_rate_dps=self.roll_rate,

@@ -88,6 +88,7 @@ class FlightRecorder:
         sent_command: AxisCommand,
         actual_dt_s: float,
         interrupt_reason: str | None,
+        nav: dict[str, Any] | None = None,
     ) -> None:
         self.stats.decisions += 1
         if decision.used_image:
@@ -120,6 +121,7 @@ class FlightRecorder:
                 "terrain_action": decision.terrain_action,
                 "takeoff_phase": decision.takeoff_phase,
                 "flaps_cmd": decision.flaps_cmd,
+                "nav": nav,
                 "is_mock": decision.is_mock,
                 "snapshot": snapshot.to_dict(),
                 "target_command": decision.target_command.to_dict(),

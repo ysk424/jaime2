@@ -24,6 +24,7 @@ STAGE_LABELS: dict[int, str] = {
     2: "S2_TURN",
     3: "S3_TERRAIN_AVOID",
     4: "STAGE_A_TAKEOFF",
+    5: "STAGE_B_NAV_GATE",
 }
 
 STAGE_ALIASES: dict[str, int] = {
@@ -36,6 +37,11 @@ STAGE_ALIASES: dict[str, int] = {
     "4": 4,
     "a": 4,
     "takeoff": 4,
+    "5": 5,
+    "b": 5,
+    "nav": 5,
+    "gate": 5,
+    "approach_gate": 5,
 }
 
 DEFAULT_LOG_DIR = Path("logs")
