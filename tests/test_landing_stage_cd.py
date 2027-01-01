@@ -169,3 +169,24 @@ def test_wheel_agl_minus_cg_and_skim_idle_flap_retract_hint(tmp_path) -> None:
     assert "IDLE_SKIM=5.0s" in ctx1
     assert "RETRACT_FLAPS_TO_SETTLE!" in ctx1
     pilot.recorder.close()
+
+
+def test_centerline_intercept_stays_forward_past_aim_point() -> None:
+    # 0.50 NM past threshold and ~122 ft LEFT of centerline must give a small gentle RIGHT turn, NEVER +177 deg backwards!
+    lat_down, lon_down = offset_latlon_nm(
+        OMAL_RWY01_LAT_DEG, OMAL_RWY01_LON_DEG, OMAL_RWY01_TRUE_HDG_DEG, 0.50
+    )
+    left_brg = (OMAL_RWY01_TRUE_HDG_DEG - 90.0) % 360.0
+    lat_left, lon_left = offset_latlon_nm(lat_down, lon_down, left_brg, 0.020)
+    g = compute_omal_rwy01_landing_guidance(
+        lat_deg=lat_left,
+        lon_deg=lon_left,
+        hdg_true_deg=OMAL_RWY01_TRUE_HDG_DEG,
+        alt_msl_ft=OMAL_RWY01_ELEV_FT + 50.0,
+        on_ground=False,
+        gs_kt=59.0,
+        alt_agl_minus_cg_ft=50.0,
+    )
+    assert g.cross_track_nm < -0.015
+    assert 0.5 < g.intercept_turn_deg < 10.0
+    assert "ft)" in g.format_compact()

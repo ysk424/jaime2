@@ -194,13 +194,13 @@ def build_prompt_text(
         )
     elif stage == 6:
         rule_line = (
-            " 4-axis + flaps + brakes landing on OMAL RWY01 (true hdg 007). Goal: butter-smooth touchdown (-50..-130 fpm, centerline, wings level). "
+            " 4-axis + flaps + brakes landing on OMAL RWY01 (true hdg 007, half-width ~74ft). Goal: CENTERLINE (|XTRK|<40ft!) + butter touchdown (-50..-130 fpm, wings level). "
             "Slow at IDLE with LEVEL pitch (0..+2 deg) for flap_1->flap_2->flap_3. "
-            "Short final (<350ft down to 25ft wheelAGL): stay stabilized ~60-64kt, VS -300..-380fpm with gentle POWER ON (do NOT cut to idle above 15ft!). "
-            "ATTITUDE HOLD LANDING (forget exact 1ft chasing!): "
-            "(1) From ~25ft down to ~12ft, smoothly transition to level flight with nosewheel slightly up (+2..+4 deg pitch, VS slowing toward -100..0 fpm). "
-            "(2) Once near the runway (<=12ft wheelAGL, SKIM_IDLE), CUT throttle ALL THE WAY TO IDLE immediately — even if a few feet high, gravity will settle you softly! "
-            "(3) HOLD THAT +2..+4 DEG ATTITUDE patiently (do NOT push nose down if slightly high or at +3..+4 deg; only pull slightly if nose drops below +2 deg or VS steepens below -180 fpm). "
+            "Short final (<350ft down to 25ft wheelAGL): stay DEAD ON centerline (follow turn= gently toward 0ft XTRK!), ~60-64kt, steady VS -300..-380fpm — NO hovering or power-pumping hesitation! "
+            "COMMITTED LANDING (with >=60kt and nosewheel slightly up +2..+4 deg, neither climbing nor diving, it will NOT slam!): "
+            "(1) 25->12ft: settle smoothly to nosewheel-slightly-up level attitude (+2..+4 deg pitch). "
+            "(2) <=12ft wheelAGL (SKIM_IDLE): CUT throttle ALL THE WAY TO IDLE and COMMIT — NEVER add power back to chase exact height! "
+            "(3) HOLD +2..+4 deg pitch calmly until mains touch softly (accept a slightly firm touchdown over floating off the runway!). "
             "If still airborne after ~4.5s at idle (RETRACT_FLAPS_TO_SETTLE!), set flaps_cmd='up' to shed lift and land! "
             "Rollout (on_gnd=1): throttle idle, RUDDER straight, apply brakes until stopped."
         )
@@ -307,8 +307,8 @@ def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, A
             "throttle_delta": {
                 "type": "choice",
                 "instructions": (
-                    "Choose throttle adjustment: CUT to idle while level to slow for flaps; on short final keep steady power for ~60-64kt and VS -300..-380fpm (do NOT drop to idle above 15ft wheelAGL!); "
-                    "once near the runway (<=12ft wheelAGL, SKIM_IDLE) with nose slightly up, CUT immediately to IDLE and WAIT for touchdown even if a few feet high; hold idle in rollout."
+                    "Choose throttle adjustment: CUT to idle while level to slow for flaps; on short final keep steady power for ~60-64kt and VS -300..-380fpm (no pumping/hesitating!); "
+                    "once near the runway (<=12ft wheelAGL, SKIM_IDLE) CUT straight to IDLE and COMMIT — do NOT add power back! Hold idle in rollout."
                 ),
                 "criteria": THROTTLE_CRITERIA,
             },

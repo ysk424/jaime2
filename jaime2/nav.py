@@ -183,8 +183,9 @@ class LandingGuidance:
             pos_tag = " SKIM_IDLE" if self.wheel_agl_ft <= 12.0 else " OVER_RWY"
         else:
             pos_tag = ""
+        x_ft = self.cross_track_nm * 6076.1
         return (
-            f"LND[{self.phase}] along={self.along_track_nm:+.2f}NM XTRK={self.cross_track_nm:+.2f}NM "
+            f"LND[{self.phase}] along={self.along_track_nm:+.2f}NM XTRK={self.cross_track_nm:+.3f}NM({x_ft:+.0f}ft) "
             f"turn={self.intercept_turn_deg:+.1f}deg rwyErr={self.rwy_hdg_err_deg:+.1f}deg "
             f"gpALT={self.gp_alt_msl_ft:.0f} gpErr={self.gp_error_ft:+.0f}ft wheelAGL={self.wheel_agl_ft:.1f}ft{pos_tag}"
         )
@@ -217,16 +218,19 @@ def compute_omal_rwy01_landing_guidance(
     else:
         wheel_agl = max(0.0, rwy_agl)
 
-    aim_lat, aim_lon = offset_latlon_nm(
-        OMAL_RWY01_LAT_DEG, OMAL_RWY01_LON_DEG, OMAL_RWY01_TRUE_HDG_DEG, 0.15
-    )
-    # While outside 0.4 NM, steer smoothly toward centerline ahead instead of straight at the threshold.
-    if not on_ground and along < -0.5:
-        inbound_opp = (OMAL_RWY01_TRUE_HDG_DEG + 180.0) % 360.0
-        lead_nm = max(0.0, abs(along) - max(0.4, min(1.2, abs(cross) * 2.5 + 0.5)))
-        tgt_lat, tgt_lon = offset_latlon_nm(OMAL_RWY01_LAT_DEG, OMAL_RWY01_LON_DEG, inbound_opp, lead_nm)
+    # Always aim at a point AHEAD on the (extended) runway centerline so intercept_turn_deg
+    # never flips to +/-180 deg after passing the 0.15 NM aiming point.
+    lead_nm = max(0.35, min(1.0, abs(cross) * 2.5 + 0.35))
+    target_along_nm = along + lead_nm
+    if target_along_nm >= 0.0:
+        tgt_lat, tgt_lon = offset_latlon_nm(
+            OMAL_RWY01_LAT_DEG, OMAL_RWY01_LON_DEG, OMAL_RWY01_TRUE_HDG_DEG, target_along_nm
+        )
     else:
-        tgt_lat, tgt_lon = aim_lat, aim_lon
+        inbound_opp = (OMAL_RWY01_TRUE_HDG_DEG + 180.0) % 360.0
+        tgt_lat, tgt_lon = offset_latlon_nm(
+            OMAL_RWY01_LAT_DEG, OMAL_RWY01_LON_DEG, inbound_opp, abs(target_along_nm)
+        )
     intercept_brg = initial_bearing_deg(lat_deg, lon_deg, tgt_lat, tgt_lon)
     intercept_turn = signed_angle_diff_deg(intercept_brg, hdg_true_deg)
 
@@ -236,7 +240,6 @@ def compute_omal_rwy01_landing_guidance(
 
     # Once actually past the threshold, treat altitude above the runway surface (wheel_agl) as truth
     # so the aircraft never floats down the entire 4,000 m runway chasing MSL threshold offsets.
-    # Also note when sink rate is already gentle vs excessive.
     if along >= 0.0 and not on_ground:
         gp_err = wheel_agl
 
