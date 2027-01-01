@@ -380,7 +380,8 @@ class Jaime2StudentPilot:
             self.vestibular.arm(snap)
 
             sent_cmd = self.limiter.step_toward(decision.target_command, max(dt_step, 0.15))
-            self.sim_io.send_axes(sent_cmd)
+            use_rudder = self.config.stage >= 4
+            self.sim_io.send_axes(sent_cmd, include_rudder=use_rudder)
             if decision.flaps_cmd != "hold":
                 should_send_flap = True
                 if decision.flaps_cmd in ("up", "step_up") and snap.flaps_index <= 0:
@@ -388,7 +389,7 @@ class Jaime2StudentPilot:
                 elif decision.flaps_cmd == "step_down" and snap.flaps_pct >= 99.0:
                     should_send_flap = False
                 if should_send_flap:
-                    self.sim_io.set_flaps(decision.flaps_cmd)
+                    self.sim_io.set_flaps(decision.flaps_cmd, current_index=snap.flaps_index)
                     self.recorder.record_event("flaps", t_s, action=decision.flaps_cmd, prev_index=snap.flaps_index, prev_pct=snap.flaps_pct)
             self.experience.record_action(snap, sent_cmd)
             self.history.push(snap, sent_cmd)
@@ -415,14 +416,14 @@ class Jaime2StudentPilot:
             self._emit(
                 f"[J2] t={t_s:5.1f}s S{self.config.stage} | next={decision.next_check_in_s:.1f}s "
                 f"rtt={decision.rtt_ms:.0f}ms tok={decision.input_tokens}{img_tag}{int_tag}{terr_tag}{act_tag}{to_tag}{err_tag}{flp_tag} | "
-                f"{sent_cmd.format_short()} | IAS={snap.ias_kt:.0f} ALT={snap.alt_msl_ft:.0f} B={snap.bank_deg:+.1f} F={snap.flaps_pct:.0f}%"
+                f"{sent_cmd.format_short(show_rudder=use_rudder)} | IAS={snap.ias_kt:.0f} ALT={snap.alt_msl_ft:.0f} B={snap.bank_deg:+.1f} F={snap.flaps_pct:.0f}%"
             )
             return False, decision
 
         # Between decisions: smoothly continue toward last target at physical hand speed (no PID).
         if self._last_target_cmd is not None:
             sent_cmd = self.limiter.step_toward(self._last_target_cmd, dt_step)
-            self.sim_io.send_axes(sent_cmd)
+            self.sim_io.send_axes(sent_cmd, include_rudder=(self.config.stage >= 4))
             self.history.push(snap, sent_cmd)
         else:
             self.history.push(snap, None)

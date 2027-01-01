@@ -52,6 +52,7 @@ def test_stage_a_takeoff_questions_and_reference_capture(tmp_path) -> None:
     qs = build_questions(4)
     assert "takeoff_phase" in qs
     assert "flaps_cmd" in qs
+    assert "rudder_cmd" in qs
     assert "terrain_ahead" not in qs
 
     cfg = RuntimeConfig(
@@ -82,6 +83,13 @@ def test_stage_a_takeoff_questions_and_reference_capture(tmp_path) -> None:
     assert dec.target_command.throttle > 0.05
     assert sim.flap_events == ["step_down"]
     assert sim.flaps_index == 1
+
+    # Simulate slight right drift on runway -> MockDecisionClient commands left rudder.
+    sim.hdg_deg = 156.0
+    pilot._next_decision_t = 0.0
+    _, dec_drift = pilot.step_once()
+    assert dec_drift is not None
+    assert dec_drift.target_command.rudder < 0.0
 
     # Climb safely -> Decision 2 retracts flaps back to 0.
     sim.on_ground = False

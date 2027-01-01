@@ -27,6 +27,15 @@ ROLL_CMD_VALUES: dict[str, float] = {
     "right": 0.22,
     "hard_right": 0.45,
 }
+RUDDER_CMD_VALUES: dict[str, float] = {
+    "hard_left": -0.55,
+    "left": -0.28,
+    "slight_left": -0.10,
+    "center": 0.0,
+    "slight_right": 0.10,
+    "right": 0.28,
+    "hard_right": 0.55,
+}
 PITCH_CMD_VALUES: dict[str, float] = {
     "push_hard": -0.40,
     "push": -0.18,
@@ -58,6 +67,15 @@ ROLL_CRITERIA: dict[str, str] = {
     "slight_right": "Gentle right aileron (small correction or shallow right bank).",
     "right": "Moderate right aileron (steady right turn or correcting strong left bank).",
     "hard_right": "Strong right aileron (fast right bank or urgent right turn/avoidance).",
+}
+RUDDER_CRITERIA: dict[str, str] = {
+    "hard_left": "Strong left rudder (drifting significantly right on runway: hdg_err >> 0).",
+    "left": "Moderate left rudder (correcting right drift on runway: hdg_err > 0).",
+    "slight_left": "Gentle left rudder (small right drift correction).",
+    "center": "Rudder centered (tracking straight on centerline / ball centered).",
+    "slight_right": "Gentle right rudder (small left drift correction).",
+    "right": "Moderate right rudder (correcting left drift on runway: hdg_err < 0).",
+    "hard_right": "Strong right rudder (drifting significantly left on runway: hdg_err << 0).",
 }
 PITCH_CRITERIA: dict[str, str] = {
     "push_hard": "Strong nose-down elevator (urgent recovery from high pitch/stall).",
@@ -145,9 +163,10 @@ def build_prompt_text(
     vision_note = "IMG=fwd_view" if has_image else "IMG=none"
     if stage == 4:
         rule_line = (
-            " 3-axis + flaps takeoff (NO rudder/brakes): advance smoothly to full power, use takeoff flaps (#1) if needed, "
-            "hold runway heading via centerline/hdg_err, rotate smoothly ~55-60kt (pitch ~6-8deg), retract flaps once safely "
-            "airborne and climbing (IAS>=65-70kt, AGL>=150-300ft)."
+            " 4-axis + flaps takeoff (Throttle/Roll/Pitch/Rudder/Flaps, NO brakes): advance smoothly to full power, "
+            "use RUDDER on ground roll to hold runway centerline (hdg_err=current-runway: + means drifted RIGHT -> apply LEFT rudder; "
+            "- means drifted LEFT -> apply RIGHT rudder), keep wings level with ailerons, rotate smoothly ~55-60kt (pitch ~6-8deg), "
+            "retract flaps once safely airborne and climbing (IAS>=65-70kt, AGL>=150-300ft)."
         )
     elif has_image:
         rule_line = (
@@ -172,8 +191,13 @@ def build_questions(stage: int, *, include_terrain: bool = False) -> dict[str, A
         return {
             "roll_cmd": {
                 "type": "choice",
-                "instructions": "Choose aileron position to keep runway centerline / wings level on takeoff heading (hdg_err=current-runway; positive means drifting right, bank left slightly).",
+                "instructions": "Choose aileron position to keep wings level (especially during liftoff and climb; use rudder for ground steering).",
                 "criteria": ROLL_CRITERIA,
+            },
+            "rudder_cmd": {
+                "type": "choice",
+                "instructions": "Choose rudder pedal position to hold runway centerline (hdg_err > 0 = right drift -> LEFT rudder; hdg_err < 0 = left drift -> RIGHT rudder) and center slip ball in climb.",
+                "criteria": RUDDER_CRITERIA,
             },
             "pitch_cmd": {
                 "type": "choice",
@@ -332,11 +356,13 @@ def parse_decision_response(
 
     roll_probs = _extract_choice_probs(answers.get("roll_cmd"))
     pitch_probs = _extract_choice_probs(answers.get("pitch_cmd"))
+    rudder_probs = _extract_choice_probs(answers.get("rudder_cmd"))
     thr_probs = _extract_choice_probs(answers.get("throttle_delta"))
     interval_probs = _extract_choice_probs(answers.get("next_check_in"))
 
     roll_target = probability_weighted_value(roll_probs, ROLL_CMD_VALUES, fallback=0.0)
     pitch_target = probability_weighted_value(pitch_probs, PITCH_CMD_VALUES, fallback=0.0)
+    rudder_target = probability_weighted_value(rudder_probs, RUDDER_CMD_VALUES, fallback=0.0)
     thr_delta = probability_weighted_value(thr_probs, THROTTLE_DELTA_VALUES, fallback=0.0)
 
     next_check = probability_weighted_value(interval_probs, CHECK_INTERVAL_VALUES, fallback=1.0)
@@ -390,6 +416,7 @@ def parse_decision_response(
             throttle=current_throttle + thr_delta,
             roll=roll_target,
             pitch=pitch_target,
+            rudder=rudder_target,
         ).clamped(),
         next_check_in_s=round(next_check, 3),
         terrain_ahead_prob=terrain_prob,
@@ -537,9 +564,15 @@ class MockDecisionClient:
                 thr_probs = {"hold": 0.90, "slight_down": 0.10}
                 flaps_cmd = "up" if snapshot.flaps_index > 0 else "hold"
             roll_probs = {"center": 0.80, "slight_left": 0.10, "slight_right": 0.10}
+            rudder_probs = {"center": 0.80, "slight_left": 0.10, "slight_right": 0.10}
+            if takeoff_context and "hdg_err=+" in takeoff_context:
+                rudder_probs = {"left": 0.65, "slight_left": 0.25, "center": 0.10}
+            elif takeoff_context and "hdg_err=-" in takeoff_context:
+                rudder_probs = {"right": 0.65, "slight_right": 0.25, "center": 0.10}
             fake_to = {
                 "answers": {
                     "roll_cmd": {"type": "choice", "probabilities": roll_probs},
+                    "rudder_cmd": {"type": "choice", "probabilities": rudder_probs},
                     "pitch_cmd": {"type": "choice", "probabilities": pitch_probs},
                     "throttle_delta": {"type": "choice", "probabilities": thr_probs},
                     "next_check_in": {"type": "choice", "probabilities": interval_probs},

@@ -14,8 +14,8 @@ from .telemetry import UNIVERSAL_SIMVARS, FlightSnapshot
 
 class SimIO(Protocol):
     def read_snapshot(self, t_s: float) -> FlightSnapshot | None: ...
-    def send_axes(self, cmd: AxisCommand) -> None: ...
-    def set_flaps(self, action: str) -> None: ...
+    def send_axes(self, cmd: AxisCommand, *, include_rudder: bool = False) -> None: ...
+    def set_flaps(self, action: str, *, current_index: int = 0) -> None: ...
     def close(self) -> None: ...
 
 
@@ -38,12 +38,35 @@ class SimConnectIO:
             return None
         return FlightSnapshot.from_simdata(dict(raw), t_s=t_s)
 
-    def send_axes(self, cmd: AxisCommand) -> None:
-        events = cmd.to_simconnect_events()
+    def send_axes(self, cmd: AxisCommand, *, include_rudder: bool = False) -> None:
+        events = cmd.to_simconnect_events(include_rudder=include_rudder)
         for event_name, value in events.items():
             self._sc.send_event(event_name, int(value))
 
-    def set_flaps(self, action: str) -> None:
+    def set_flaps(self, action: str, *, current_index: int = 0) -> None:
+        # MSFS 2024 C172 ignores FLAPS_UP in some configurations; combine idempotent handle write + events.
+        if action == "up":
+            try:
+                self._sc.set_simdatum("FLAPS HANDLE INDEX", 0, "number")
+            except Exception:
+                pass
+            self._sc.send_event("FLAPS_UP", 0)
+            self._sc.send_event("FLAPS_SET", 0)
+            return
+        if action == "step_up":
+            target = max(0, int(current_index) - 1)
+            try:
+                self._sc.set_simdatum("FLAPS HANDLE INDEX", target, "number")
+                return
+            except Exception:
+                pass
+        elif action == "step_down":
+            target = int(current_index) + 1
+            try:
+                self._sc.set_simdatum("FLAPS HANDLE INDEX", target, "number")
+                return
+            except Exception:
+                pass
         event_name = _FLAP_EVENTS.get(action)
         if event_name is not None:
             self._sc.send_event(event_name, 0)
@@ -79,6 +102,7 @@ class MockSimIO:
         self.throttle = 0.65
         self.roll_in = 0.0
         self.pitch_in = 0.0
+        self.rudder_in = 0.0
         self.wind_dir_deg = float(wind_dir_deg)
         self.wind_kt = float(wind_kt)
         self.on_ground = False
@@ -153,23 +177,27 @@ class MockSimIO:
             turb_n1_pct=0.0,
             elevator_pos=self.pitch_in,
             aileron_pos=self.roll_in,
+            rudder_pos=self.rudder_in,
             flaps_index=self.flaps_index,
             flaps_pct=(self.flaps_index / 3.0) * 100.0,
             wind_dir_deg=self.wind_dir_deg,
             wind_kt=self.wind_kt,
         )
 
-    def send_axes(self, cmd: AxisCommand) -> None:
+    def send_axes(self, cmd: AxisCommand, *, include_rudder: bool = False) -> None:
         c = cmd.clamped()
         self.throttle = c.throttle
         self.roll_in = c.roll
         self.pitch_in = c.pitch
+        if include_rudder:
+            self.rudder_in = c.rudder
         self.sent_count += 1
         self.last_sent = c
         if self._last_t is None:
             self._last_t = time.monotonic()
 
-    def set_flaps(self, action: str) -> None:
+    def set_flaps(self, action: str, *, current_index: int = 0) -> None:
+        _ = current_index
         if action == "up":
             self.flaps_index = 0
             self.flap_events.append("up")

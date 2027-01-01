@@ -36,6 +36,7 @@ UNIVERSAL_SIMVARS: list[dict[str, str]] = [
     {"name": "TURB ENG N1:1", "units": "percent"},
     {"name": "ELEVATOR POSITION", "units": "position"},
     {"name": "AILERON POSITION", "units": "position"},
+    {"name": "RUDDER POSITION", "units": "position"},
     {"name": "FLAPS HANDLE INDEX", "units": "number"},
     {"name": "FLAPS HANDLE PERCENT", "units": "percent"},
     {"name": "AMBIENT WIND DIRECTION", "units": "degrees"},
@@ -87,6 +88,7 @@ class FlightSnapshot:
     turb_n1_pct: float = 0.0
     elevator_pos: float = 0.0
     aileron_pos: float = 0.0
+    rudder_pos: float = 0.0
     flaps_index: int = 0
     flaps_pct: float = 0.0
     wind_dir_deg: float = 0.0
@@ -142,6 +144,7 @@ class FlightSnapshot:
             turb_n1_pct=_f("TURB ENG N1:1"),
             elevator_pos=_f("ELEVATOR POSITION"),
             aileron_pos=_f("AILERON POSITION"),
+            rudder_pos=_f("RUDDER POSITION"),
             flaps_index=int(round(_f("FLAPS HANDLE INDEX"))),
             flaps_pct=_f("FLAPS HANDLE PERCENT"),
             wind_dir_deg=_f("AMBIENT WIND DIRECTION") % 360.0,
@@ -203,6 +206,7 @@ class FlightSnapshot:
             "turb_n1_pct": round(self.turb_n1_pct, 1),
             "elevator_pos": round(self.elevator_pos, 3),
             "aileron_pos": round(self.aileron_pos, 3),
+            "rudder_pos": round(self.rudder_pos, 3),
             "flaps_index": self.flaps_index,
             "flaps_pct": round(self.flaps_pct, 1),
             "wind_dir_deg": round(self.wind_dir_deg, 0),

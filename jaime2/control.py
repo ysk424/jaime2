@@ -20,27 +20,41 @@ def clamp(value: float, lo: float, hi: float) -> float:
 
 @dataclass(frozen=True)
 class AxisCommand:
-    """Normalized 3-axis command: throttle [0..1], roll [-1=left..+1=right], pitch [-1=down..+1=up]."""
+    """Normalized flight control command: throttle [0..1], roll/pitch/rudder [-1..+1].
+
+    - roll:   -1=left, +1=right
+    - pitch:  -1=nose down (push), +1=nose up (pull)
+    - rudder: -1=left yaw, +1=right yaw
+    """
 
     throttle: float = 0.5
     roll: float = 0.0
     pitch: float = 0.0
+    rudder: float = 0.0
 
     def clamped(self) -> AxisCommand:
         return AxisCommand(
             throttle=clamp(float(self.throttle), 0.0, 1.0),
             roll=clamp(float(self.roll), -1.0, 1.0),
             pitch=clamp(float(self.pitch), -1.0, 1.0),
+            rudder=clamp(float(self.rudder), -1.0, 1.0),
         )
 
-    def apply_delta(self, d_throttle: float, d_roll: float, d_pitch: float) -> AxisCommand:
+    def apply_delta(
+        self,
+        d_throttle: float,
+        d_roll: float,
+        d_pitch: float,
+        d_rudder: float = 0.0,
+    ) -> AxisCommand:
         return AxisCommand(
             throttle=self.throttle + d_throttle,
             roll=self.roll + d_roll,
             pitch=self.pitch + d_pitch,
+            rudder=self.rudder + d_rudder,
         ).clamped()
 
-    def to_simconnect_events(self) -> dict[str, int]:
+    def to_simconnect_events(self, *, include_rudder: bool = True) -> dict[str, int]:
         """Convert normalized command to MSFS SimConnect axis event values (-16383..+16383)."""
         c = self.clamped()
         throttle_axis = int(round((c.throttle * 2.0 - 1.0) * AXIS_MAX_INT))
@@ -49,11 +63,16 @@ class AxisCommand:
         #   AXIS_ELEVATOR_SET negative = pull back / nose up (positive pitch cmd).
         aileron_axis = int(round(-c.roll * AXIS_MAX_INT))
         elevator_axis = int(round(-c.pitch * AXIS_MAX_INT))
-        return {
+        events = {
             "AXIS_THROTTLE_SET": throttle_axis,
             "AXIS_AILERONS_SET": aileron_axis,
             "AXIS_ELEVATOR_SET": elevator_axis,
         }
+        if include_rudder:
+            # Standard SimConnect AXIS_RUDDER_SET: negative = left, positive = right.
+            # (Verified empirically via logged RUDDER POSITION in Stage A.)
+            events["AXIS_RUDDER_SET"] = int(round(c.rudder * AXIS_MAX_INT))
+        return events
 
     def to_dict(self) -> dict[str, float]:
         c = self.clamped()
@@ -61,11 +80,13 @@ class AxisCommand:
             "throttle": round(c.throttle, 4),
             "roll": round(c.roll, 4),
             "pitch": round(c.pitch, 4),
+            "rudder": round(c.rudder, 4),
         }
 
-    def format_short(self) -> str:
+    def format_short(self, *, show_rudder: bool = False) -> str:
         c = self.clamped()
-        return f"T:{c.throttle:.2f} R:{c.roll:+.2f} P:{c.pitch:+.2f}"
+        base = f"T:{c.throttle:.2f} R:{c.roll:+.2f} P:{c.pitch:+.2f}"
+        return f"{base} Y:{c.rudder:+.2f}" if show_rudder or abs(c.rudder) > 1e-4 else base
 
 
 def probability_weighted_value(
@@ -97,10 +118,12 @@ class AxisSlewLimiter:
         throttle_rate_per_s: float = 0.35,
         roll_rate_per_s: float = 0.80,
         pitch_rate_per_s: float = 0.65,
+        rudder_rate_per_s: float = 0.90,
     ) -> None:
         self.throttle_rate_per_s = max(0.05, float(throttle_rate_per_s))
         self.roll_rate_per_s = max(0.05, float(roll_rate_per_s))
         self.pitch_rate_per_s = max(0.05, float(pitch_rate_per_s))
+        self.rudder_rate_per_s = max(0.05, float(rudder_rate_per_s))
         self._current = AxisCommand()
 
     @property
@@ -122,6 +145,7 @@ class AxisSlewLimiter:
             throttle=_slew(self._current.throttle, tgt.throttle, self.throttle_rate_per_s * dt),
             roll=_slew(self._current.roll, tgt.roll, self.roll_rate_per_s * dt),
             pitch=_slew(self._current.pitch, tgt.pitch, self.pitch_rate_per_s * dt),
+            rudder=_slew(self._current.rudder, tgt.rudder, self.rudder_rate_per_s * dt),
         ).clamped()
         return self._current
 
