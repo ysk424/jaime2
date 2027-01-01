@@ -69,9 +69,10 @@ class AxisCommand:
             "AXIS_ELEVATOR_SET": elevator_axis,
         }
         if include_rudder:
-            # Standard SimConnect AXIS_RUDDER_SET: negative = left, positive = right.
-            # (Verified empirically via logged RUDDER POSITION in Stage A.)
-            events["AXIS_RUDDER_SET"] = int(round(c.rudder * AXIS_MAX_INT))
+            # Verified empirically in MSFS 2024 Stage A (OMAK):
+            #   AXIS_RUDDER_SET negative = right rudder (positive rudder cmd).
+            #   All three primary surface axis events share inverted sign in this SimConnect setup.
+            events["AXIS_RUDDER_SET"] = int(round(-c.rudder * AXIS_MAX_INT))
         return events
 
     def to_dict(self) -> dict[str, float]:

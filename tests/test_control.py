@@ -20,17 +20,17 @@ def test_simconnect_axis_conversion_and_signs() -> None:
 
     full_pull_right = AxisCommand(throttle=1.0, roll=1.0, pitch=1.0, rudder=1.0).to_simconnect_events(include_rudder=True)
     assert full_pull_right["AXIS_THROTTLE_SET"] == AXIS_MAX_INT
-    # Verified empirically in MSFS 2024 KLXV Stage 1:
-    #   negative AXIS_AILERONS_SET = right roll, negative AXIS_ELEVATOR_SET = pitch up.
+    # Verified empirically in MSFS 2024 KLXV Stage 1 / OMAK Stage A:
+    #   All three axis events are negative for positive roll/pitch/rudder commands.
     assert full_pull_right["AXIS_AILERONS_SET"] == -AXIS_MAX_INT
     assert full_pull_right["AXIS_ELEVATOR_SET"] == -AXIS_MAX_INT
-    assert full_pull_right["AXIS_RUDDER_SET"] == AXIS_MAX_INT
+    assert full_pull_right["AXIS_RUDDER_SET"] == -AXIS_MAX_INT
 
     idle_push_left = AxisCommand(throttle=0.0, roll=-1.0, pitch=-1.0, rudder=-1.0).to_simconnect_events(include_rudder=True)
     assert idle_push_left["AXIS_THROTTLE_SET"] == -AXIS_MAX_INT
     assert idle_push_left["AXIS_AILERONS_SET"] == AXIS_MAX_INT
     assert idle_push_left["AXIS_ELEVATOR_SET"] == AXIS_MAX_INT
-    assert idle_push_left["AXIS_RUDDER_SET"] == -AXIS_MAX_INT
+    assert idle_push_left["AXIS_RUDDER_SET"] == AXIS_MAX_INT
 
 
 def test_probability_weighted_value() -> None:
