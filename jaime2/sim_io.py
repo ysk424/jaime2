@@ -60,17 +60,21 @@ class SimConnectIO:
             self._sc.send_event(event_name, int(value))
 
     def set_flaps(self, action: str, *, current_index: int = 0) -> None:
-        # Prefer MSFS 2024 Input Event 'HANDLING_FLAPS' when exposed by the aircraft (verified on C172SP).
+        # Prefer MSFS 2024 Input Event 'HANDLING_FLAPS' when exposed by the aircraft.
+        # Verified empirically on MSFS 2024 C172SP: value scale is 0..16384 (not 0..3):
+        #   0 -> 0% (#0), 5461 -> 33% (#1), 10923 -> 67% (#2), 16384 -> 100% (#3).
         flap_hash = self._get_flap_input_event_hash()
         if flap_hash is not None:
             if action == "up":
                 self._sc.set_input_event(flap_hash, 0.0)
                 return
             if action == "step_down":
-                self._sc.set_input_event(flap_hash, float(min(3, int(current_index) + 1)))
+                target_idx = min(3, int(current_index) + 1)
+                self._sc.set_input_event(flap_hash, round(16384.0 * target_idx / 3.0))
                 return
             if action == "step_up":
-                self._sc.set_input_event(flap_hash, float(max(0, int(current_index) - 1)))
+                target_idx = max(0, int(current_index) - 1)
+                self._sc.set_input_event(flap_hash, round(16384.0 * target_idx / 3.0))
                 return
 
         if action == "up":
